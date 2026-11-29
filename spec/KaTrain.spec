@@ -61,6 +61,14 @@ if is_macos:
         binaries.append((katago_osx_path, 'katrain/KataGo/'))
     else:
         print(f"Warning: {katago_osx_path} not found, skipping macOS KataGo binary")
+elif is_linux:
+    # Bundle the static Linux KataGo as a binary so it keeps its executable bit
+    # (files ending in 'katago' are filtered out of datas below).
+    katago_linux_path = f'{base_path}/KataGo/katago'
+    if os.path.exists(os.path.join(SPECPATH, katago_linux_path)):  # base_path is relative to the spec
+        binaries.append((katago_linux_path, 'katrain/KataGo/'))
+    else:
+        print(f"Warning: {katago_linux_path} not found, skipping Linux KataGo binary")
 
 # Platform-specific hidden imports (add to Kivy's base)
 hiddenimports = kivy_deps.get('hiddenimports', [])
@@ -103,6 +111,9 @@ print("SCRIPTS", len(a.scripts), "BIN", len(a.binaries), "ZIP", len(a.zipfiles),
 # Filter out unnecessary data files
 EXCLUDE_SUFFIX = ["katago"]
 EXCLUDE = ["KataGoData", "anim_", "screenshot_", "__pycache__"]
+if is_linux:
+    # The Windows KataGo and its DLLs are dead weight in the Linux build
+    EXCLUDE_SUFFIX += [".dll", "katago.exe"]
 a.datas = [
     (ff, ft, tp)
     for ff, ft, tp in a.datas
@@ -204,7 +215,7 @@ else:
         a.datas,
         strip=False,
         upx=True,
-        upx_exclude=[],
+        upx_exclude=['katago'],  # never UPX-compress the Linux engine binary
         name='KaTrain',
     )
 
