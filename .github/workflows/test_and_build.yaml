@@ -170,6 +170,61 @@ jobs:
         name: KaTrainMacOS-${{ env.KATRAIN_VERSION }}-${{ matrix.arch }}
         path: osx_app
 
+  build-linux:
+    needs: [prepare, test]
+    # Build on the oldest supported runner: the AppImage needs a glibc at least this old on the user's system
+    runs-on: ubuntu-22.04
+    env:
+      KATRAIN_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Python, uv, and PyInstaller
+      uses: ./.github/actions/setup-python-uv
+
+    - name: Check bundled KataGo
+      run: |
+        file katrain/KataGo/katago
+        katrain/KataGo/katago version
+
+    - name: Build app with PyInstaller
+      env:
+        KIVY_HEADLESS: 1
+        KIVY_NO_WINDOW: 1
+        KIVY_GL_BACKEND: mock
+      run: uv run pyinstaller spec/KaTrain.spec --clean --noconfirm
+
+    - name: Download appimagetool
+      run: |
+        curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+        chmod +x appimagetool
+
+    - name: Create AppImage
+      run: spec/build_appimage.sh "${{ env.KATRAIN_VERSION }}" ./appimagetool
+
+    - name: Smoke test AppImage
+      run: |
+        APPIMAGE="$PWD/dist/KaTrain-${{ env.KATRAIN_VERSION }}-x86_64.AppImage"
+        mkdir -p appimage_test && cd appimage_test
+        "$APPIMAGE" --appimage-extract > /dev/null
+        KATAGO="$(find squashfs-root -path '*katrain/KataGo/katago' -type f)"
+        test -x "$KATAGO"
+        "$KATAGO" version
+        test -f "$(dirname "$KATAGO")/analysis_config.cfg"
+        ls squashfs-root/usr/bin/_internal/katrain/models/
+
+    - name: Collect AppImage
+      run: |
+        mkdir -p linux_appimage
+        mv "dist/KaTrain-${{ env.KATRAIN_VERSION }}-x86_64.AppImage" linux_appimage/
+
+    - name: Upload Linux artifacts
+      uses: actions/upload-artifact@v5
+      with:
+        name: KaTrainLinux-${{ env.KATRAIN_VERSION }}-x86_64
+        path: linux_appimage
+
   # This job publishes the package to PyPI.
   publish-pypi:
     needs: test
@@ -196,7 +251,7 @@ jobs:
 
   # This job creates a draft release on GitHub.
   create-release:
-    needs: [prepare, build-windows, build-macos]
+    needs: [prepare, build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true'
     permissions:
@@ -222,6 +277,7 @@ jobs:
           - **Windows**: Download the `.exe` files or `.zip` folders.
           - **macOS (Apple Silicon)**: Download the `arm64` `.dmg` file.
           - **macOS (Intel)**: Download the `x86_64` `.dmg` file.
+          - **Linux (x86_64)**: Download the `.AppImage` file, make it executable (`chmod +x`), and run it.
         files: ./artifacts/*
         draft: true
         prerelease: false
