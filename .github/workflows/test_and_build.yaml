@@ -218,13 +218,14 @@ jobs:
         # A nested AppImage must fail this check even if the runner supports FUSE.
         test "$(od -An -tx1 -j8 -N3 "$KATAGO" | tr -d '[:space:]')" != 414902
         LD_LIBRARY_PATH="$RESOURCES" "$KATAGO" version
-        # Verify the outer launcher can reach Kivy's main loop under a virtual display.
+        # Verify the packaged app launches the bundled analysis engine from a fresh home.
         export HOME="$(mktemp -d)"
         status=0
-        timeout 15s xvfb-run -a "$APPIMAGE" --appimage-extract-and-run > launch.log 2>&1 || status=$?
+        SDL_AUDIODRIVER=dummy timeout 15s xvfb-run -a "$APPIMAGE" --appimage-extract-and-run > launch.log 2>&1 || status=$?
         cat launch.log
         test "$status" -eq 124
-        grep -F 'Start application main loop' launch.log
+        test -f "$HOME/.katrain/config.json"
+        grep -F 'Analysis Engine starting...' launch.log
 
     - name: Collect AppImage
       run: |
