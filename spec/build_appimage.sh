@@ -5,9 +5,7 @@
 #   Run from the repository root after `pyinstaller spec/KaTrain.spec`.
 #   appimagetool defaults to the one on PATH.
 #
-# The bundled KataGo (static, OpenCL) lives inside the read-only AppImage;
-# KaTrain passes homeDataDir=~/.katrain, so tuning data and downloads go there.
-# Users can still point the KataGo path setting (F8) at their own binary.
+# Unpack the bundled KataGo AppImage so the engine can start without a second FUSE mount.
 set -euo pipefail
 
 VERSION="${1:?usage: $0 <version> [appimagetool]}"
@@ -26,13 +24,33 @@ rm -rf "${APPDIR}"
 mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 cp -a "${DIST}/." "${APPDIR}/usr/bin/"
 
-# The KataGo binary must be executable inside the squashfs
-KATAGO="$(find "${APPDIR}/usr/bin" -path '*katrain/KataGo/katago' -type f | head -n 1)"
-if [ -z "${KATAGO}" ]; then
-    echo "error: bundled KataGo not found in ${DIST}" >&2
-    exit 1
+KATAGO_SOURCE="$PWD/katrain/KataGo/katago"
+KATAGO_DIR="${APPDIR}/usr/bin/_internal/katrain/KataGo"
+test -f "${KATAGO_DIR}/analysis_config.cfg"
+
+# Type 2 AppImages have the bytes AI\x02 at offset 8 in their ELF header.
+if [ "$(od -An -tx1 -j8 -N3 "${KATAGO_SOURCE}" | tr -d '[:space:]')" = 414902 ]; then
+    KATAGO_TMP="$(mktemp -d)"
+    trap 'rm -rf "${KATAGO_TMP}"' EXIT
+    (cd "${KATAGO_TMP}" && "${KATAGO_SOURCE}" --appimage-extract > /dev/null)
+    test -x "${KATAGO_TMP}/squashfs-root/AppRun"
+    mv "${KATAGO_TMP}/squashfs-root" "${KATAGO_DIR}/katago-appdir"
+
+    cat > "${KATAGO_DIR}/katago" <<'EOF'
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+# Use the original host library search path before KataGo adds its own libraries.
+if [ -n "${LD_LIBRARY_PATH_ORIG:-}" ]; then
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH_ORIG}"
+else
+    unset LD_LIBRARY_PATH
 fi
-chmod +x "${KATAGO}"
+exec "${HERE}/katago-appdir/AppRun" "$@"
+EOF
+    chmod 755 "${KATAGO_DIR}/katago"
+else
+    install -m 755 "${KATAGO_SOURCE}" "${KATAGO_DIR}/katago"
+fi
 
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/bin/sh

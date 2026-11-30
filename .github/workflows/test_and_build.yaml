@@ -183,10 +183,10 @@ jobs:
     - name: Setup Python, uv, and PyInstaller
       uses: ./.github/actions/setup-python-uv
 
-    - name: Check bundled KataGo
+    - name: Install OpenCL loader for the engine smoke test
       run: |
-        file katrain/KataGo/katago
-        katrain/KataGo/katago version
+        sudo apt-get update
+        sudo apt-get install -y ocl-icd-libopencl1
 
     - name: Build app with PyInstaller
       env:
@@ -197,7 +197,8 @@ jobs:
 
     - name: Download appimagetool
       run: |
-        curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+        curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+        echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool' | sha256sum --check
         chmod +x appimagetool
 
     - name: Create AppImage
@@ -208,11 +209,15 @@ jobs:
         APPIMAGE="$PWD/dist/KaTrain-${{ env.KATRAIN_VERSION }}-x86_64.AppImage"
         mkdir -p appimage_test && cd appimage_test
         "$APPIMAGE" --appimage-extract > /dev/null
-        KATAGO="$(find squashfs-root -path '*katrain/KataGo/katago' -type f)"
+        RESOURCES="$PWD/squashfs-root/usr/bin/_internal"
+        KATAGO="$RESOURCES/katrain/KataGo/katago"
         test -x "$KATAGO"
-        "$KATAGO" version
-        test -f "$(dirname "$KATAGO")/analysis_config.cfg"
-        ls squashfs-root/usr/bin/_internal/katrain/models/
+        test -f "$RESOURCES/katrain/KataGo/analysis_config.cfg"
+        test -n "$(find "$RESOURCES/katrain/models" -name '*.bin.gz' -print -quit)"
+        # Simulate the library path inherited from the PyInstaller bootloader.
+        # A nested AppImage must fail this check even if the runner supports FUSE.
+        test "$(od -An -tx1 -j8 -N3 "$KATAGO" | tr -d '[:space:]')" != 414902
+        LD_LIBRARY_PATH="$RESOURCES" "$KATAGO" version
 
     - name: Collect AppImage
       run: |
