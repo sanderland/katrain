@@ -183,17 +183,17 @@ jobs:
     - name: Setup Python, uv, and PyInstaller
       uses: ./.github/actions/setup-python-uv
 
-    - name: Install OpenCL loader for the engine smoke test
+    - name: Install Linux packaging and smoke-test dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y ocl-icd-libopencl1
+        sudo apt-get install -y libmtdev1 ocl-icd-libopencl1 xauth xvfb
 
     - name: Build app with PyInstaller
       env:
         KIVY_HEADLESS: 1
         KIVY_NO_WINDOW: 1
         KIVY_GL_BACKEND: mock
-      run: uv run pyinstaller spec/KaTrain.spec --clean --noconfirm
+      run: xvfb-run -a uv run pyinstaller spec/KaTrain.spec --clean --noconfirm
 
     - name: Download appimagetool
       run: |
@@ -218,6 +218,13 @@ jobs:
         # A nested AppImage must fail this check even if the runner supports FUSE.
         test "$(od -An -tx1 -j8 -N3 "$KATAGO" | tr -d '[:space:]')" != 414902
         LD_LIBRARY_PATH="$RESOURCES" "$KATAGO" version
+        # Verify the outer launcher can reach Kivy's main loop under a virtual display.
+        export HOME="$(mktemp -d)"
+        status=0
+        timeout 15s xvfb-run -a "$APPIMAGE" --appimage-extract-and-run > launch.log 2>&1 || status=$?
+        cat launch.log
+        test "$status" -eq 124
+        grep -F 'Start application main loop' launch.log
 
     - name: Collect AppImage
       run: |
