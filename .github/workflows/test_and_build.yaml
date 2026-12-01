@@ -214,6 +214,8 @@ jobs:
         test -x "$KATAGO"
         test -f "$RESOURCES/katrain/KataGo/analysis_config.cfg"
         test -n "$(find "$RESOURCES/katrain/models" -name '*.bin.gz' -print -quit)"
+        # A bundled C++ runtime can prevent newer host graphics drivers from loading.
+        test -z "$(find squashfs-root -name 'libstdc++.so*' -print -quit)"
         # Simulate the library path inherited from the PyInstaller bootloader.
         # A nested AppImage must fail this check even if the runner supports FUSE.
         test "$(od -An -tx1 -j8 -N3 "$KATAGO" | tr -d '[:space:]')" != 414902

@@ -106,6 +106,8 @@ EXCLUDE = ["KataGoData", "anim_", "screenshot_", "__pycache__"]
 if is_linux:
     # The Windows KataGo and its DLLs are dead weight in the Linux build
     EXCLUDE_SUFFIX += [".dll", "katago.exe"]
+    # Use the host C++ runtime so its graphics drivers can load.
+    a.binaries = [entry for entry in a.binaries if not Path(entry[0]).name.startswith("libstdc++.so")]
 a.datas = [
     (ff, ft, tp)
     for ff, ft, tp in a.datas
