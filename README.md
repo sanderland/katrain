@@ -60,7 +60,7 @@ KaTrain is a tool for analyzing games and playing go with AI feedback from KataG
 
 
 ## <a name="install"></a> Installation
-* See the [releases page](https://github.com/sanderland/katrain/releases) for downloadable executables for Windows and macOS.
+* See the [releases page](https://github.com/sanderland/katrain/releases) for downloadable executables for Windows and macOS, and an AppImage for Linux.
 * Alternatively use `pipx install katrain` to install the latest version from PyPI on any 64-bit OS in an isolated environment.
 * On macOS, there is also a `brew install katrain` cask, although it can lag several versions behind the releases page.
 * [INSTALL.md](https://github.com/sanderland/katrain/blob/master/INSTALL.md) has detailed instructions for Windows, Linux and macOS,
