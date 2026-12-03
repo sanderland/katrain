@@ -15,6 +15,8 @@
 
 You can find downloadable macOS installers [on the releases page](https://github.com/sanderland/katrain/releases). Recent releases include both Intel (`KaTrain-*-x86_64.dmg`) and Apple Silicon (`KaTrain-*-arm64.dmg`) installers, so download the one matching your Mac. Mount the `.dmg` and drag the `.app` to your Applications folder.
 
+Each release also includes the bundled KataGo binary as the flat file `KaTrain-KataGo-*-macos-<arch>`, for use outside the app. If macOS marks the downloaded file as non-executable, run `chmod +x <file>` and choose it under General & Engine Settings.
+
 There is also a [Homebrew](https://brew.sh/) cask: `brew install katrain` downloads and installs a pre-built .app, but note that the cask can lag several versions behind the releases page.
 
 The first time you launch the app, macOS may block it as an app from an unknown developer.
@@ -67,7 +69,18 @@ Simply download and run, everything is included.
 
 ### <a name="LinuxQuick"></a>Quick install guide
 
-If you have a working Python 3.11 or later (up to 3.13) available, you should be able to simply:
+The easiest option is the AppImage, which bundles Python, KaTrain and KataGo in a single file:
+
+* Download `KaTrain-<version>-x86_64.AppImage` from the [releases page](https://github.com/sanderland/katrain/releases).
+* Make it executable with `chmod +x KaTrain-*.AppImage` (or via your file manager's file properties), and run it.
+  * If it fails to start with a FUSE error, install `libfuse2` (e.g. `sudo apt install libfuse2t64` or `libfuse2`),
+    or run it with `--appimage-extract-and-run`.
+* The included KataGo uses your system's OpenCL loader and GPU driver. On Ubuntu, the loader is available in
+  `ocl-icd-libopencl1`. If the engine fails to start, see [the engine troubleshooting guide](ENGINE.md),
+  or select a CPU-based (Eigen) KataGo under 'Download KataGo versions' in general settings (F8).
+  Settings, downloaded models and KataGo binaries are stored in `~/.katrain`.
+
+Alternatively, if you have a working Python 3.11 or later (up to 3.13) available, you can install from PyPI:
 
 * Run `pipx install katrain` to install, or `pipx upgrade katrain` to upgrade. Install pipx first if needed, e.g. `sudo apt install pipx`.
   * On distributions which still allow installing packages directly with pip, `pip3 install -U katrain` also works.

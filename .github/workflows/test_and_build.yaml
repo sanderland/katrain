@@ -98,7 +98,7 @@ jobs:
       shell: powershell
 
     - name: Upload Windows artifacts
-      uses: actions/upload-artifact@v5
+      uses: actions/upload-artifact@v6
       with:
         name: KaTrainWindows-${{ env.KATRAIN_VERSION }}
         path: windows_exe
@@ -127,9 +127,11 @@ jobs:
 
     - name: Install macOS dependencies
       run: |
-        brew update
-        brew install libzip ninja protobuf abseil
-        brew install --build-from-source sdl2 sdl2_image sdl2_ttf sdl2_mixer
+        # Use the hosted image's internally consistent Homebrew state. Updating
+        # can upgrade unrelated dependencies (notably openssl@3) and fail in
+        # their post-install hooks.
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install libzip ninja protobuf abseil
+        HOMEBREW_NO_AUTO_UPDATE=1 brew install --build-from-source sdl2 sdl2_image sdl2_ttf sdl2_mixer
 
     - name: Build KataGo
       run: |
@@ -140,6 +142,11 @@ jobs:
         cmake --build . -j$(sysctl -n hw.ncpu)
         cp katago ../../katrain/katrain/KataGo/katago-osx
         popd
+
+    - name: Stage standalone KataGo
+      run: |
+        mkdir -p katago_artifact
+        cp katrain/KataGo/katago-osx "katago_artifact/KaTrain-KataGo-${{ env.KATRAIN_VERSION }}-macos-${{ matrix.arch }}"
 
     - name: Build app with PyInstaller
       env:
@@ -165,10 +172,86 @@ jobs:
         mv "KaTrain-${{ env.KATRAIN_VERSION }}-${{ matrix.arch }}.dmg" osx_app/
 
     - name: Upload macOS artifacts
-      uses: actions/upload-artifact@v5
+      uses: actions/upload-artifact@v6
       with:
         name: KaTrainMacOS-${{ env.KATRAIN_VERSION }}-${{ matrix.arch }}
         path: osx_app
+
+    - name: Upload standalone KataGo binary
+      uses: actions/upload-artifact@v6
+      with:
+        name: KaTrainKataGo-${{ env.KATRAIN_VERSION }}-macos-${{ matrix.arch }}
+        path: katago_artifact/KaTrain-KataGo-${{ env.KATRAIN_VERSION }}-macos-${{ matrix.arch }}
+
+  build-linux:
+    needs: [prepare, test]
+    # Build on the oldest supported runner: the AppImage needs a glibc at least this old on the user's system
+    runs-on: ubuntu-22.04
+    env:
+      KATRAIN_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Python, uv, and PyInstaller
+      uses: ./.github/actions/setup-python-uv
+
+    - name: Install Linux packaging and smoke-test dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libmtdev1 ocl-icd-libopencl1 xauth xclip xvfb
+
+    - name: Build app with PyInstaller
+      env:
+        KIVY_HEADLESS: 1
+        KIVY_NO_WINDOW: 1
+        KIVY_GL_BACKEND: mock
+      run: xvfb-run -a uv run pyinstaller spec/KaTrain.spec --clean --noconfirm
+
+    - name: Download appimagetool
+      run: |
+        curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+        echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool' | sha256sum --check
+        chmod +x appimagetool
+
+    - name: Create AppImage
+      run: spec/build_appimage.sh "${{ env.KATRAIN_VERSION }}" ./appimagetool
+
+    - name: Smoke test AppImage
+      run: |
+        APPIMAGE="$PWD/dist/KaTrain-${{ env.KATRAIN_VERSION }}-x86_64.AppImage"
+        mkdir -p appimage_test && cd appimage_test
+        "$APPIMAGE" --appimage-extract > /dev/null
+        RESOURCES="$PWD/squashfs-root/usr/bin/_internal"
+        KATAGO="$RESOURCES/katrain/KataGo/katago"
+        test -x "$KATAGO"
+        test -f "$RESOURCES/katrain/KataGo/analysis_config.cfg"
+        test -n "$(find "$RESOURCES/katrain/models" -name '*.bin.gz' -print -quit)"
+        # A bundled C++ runtime can prevent newer host graphics drivers from loading.
+        test -z "$(find squashfs-root -name 'libstdc++.so*' -print -quit)"
+        # Simulate the library path inherited from the PyInstaller bootloader.
+        # A nested AppImage must fail this check even if the runner supports FUSE.
+        test "$(od -An -tx1 -j8 -N3 "$KATAGO" | tr -d '[:space:]')" != 414902
+        LD_LIBRARY_PATH="$RESOURCES" "$KATAGO" version
+        # The desktop app should stay running and create its config on first launch.
+        export HOME="$(mktemp -d)"
+        status=0
+        xvfb-run -a timeout 20s "$APPIMAGE" --appimage-extract-and-run > launch.log 2>&1 || status=$?
+        cat launch.log
+        echo "App launch exited with status $status after the smoke test"
+        test "$status" -eq 124
+        test -f "$HOME/.katrain/config.json"
+
+    - name: Collect AppImage
+      run: |
+        mkdir -p linux_appimage
+        mv "dist/KaTrain-${{ env.KATRAIN_VERSION }}-x86_64.AppImage" linux_appimage/
+
+    - name: Upload Linux artifacts
+      uses: actions/upload-artifact@v6
+      with:
+        name: KaTrainLinux-${{ env.KATRAIN_VERSION }}-x86_64
+        path: linux_appimage
 
   # This job publishes the package to PyPI.
   publish-pypi:
@@ -196,14 +279,14 @@ jobs:
 
   # This job creates a draft release on GitHub.
   create-release:
-    needs: [prepare, build-windows, build-macos]
+    needs: [prepare, build-windows, build-macos, build-linux]
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == 'true'
     permissions:
       contents: write # Required for softprops/action-gh-release
     steps:
     - name: Download all build artifacts
-      uses: actions/download-artifact@v5
+      uses: actions/download-artifact@v7
       with:
         path: ./artifacts
         pattern: KaTrain*
@@ -222,6 +305,8 @@ jobs:
           - **Windows**: Download the `.exe` files or `.zip` folders.
           - **macOS (Apple Silicon)**: Download the `arm64` `.dmg` file.
           - **macOS (Intel)**: Download the `x86_64` `.dmg` file.
+          - **Standalone KataGo for macOS**: Download the flat binary matching your Mac's architecture.
+          - **Linux (x86_64)**: Download the `.AppImage` file, make it executable (`chmod +x`), and run it.
         files: ./artifacts/*
         draft: true
         prerelease: false
