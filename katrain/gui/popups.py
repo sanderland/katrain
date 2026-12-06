@@ -15,6 +15,7 @@ from kivy.metrics import dp
 from kivy.properties import BooleanProperty, ListProperty, NumericProperty, ObjectProperty, StringProperty
 from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
@@ -25,13 +26,16 @@ from katrain.core.ai import ai_rank_estimation, game_report
 from katrain.core.constants import (
     AI_CONFIG_DEFAULT,
     AI_DEFAULT,
+    AI_HUMAN,
     AI_KEY_PROPERTIES,
     AI_OPTION_VALUES,
+    AI_PRO,
     AI_STRATEGIES_RECOMMENDED_ORDER,
     DATA_FOLDER,
     OUTPUT_DEBUG,
     OUTPUT_ERROR,
     OUTPUT_INFO,
+    PLAYER_AI,
     PLAYER_HUMAN,
     SGF_INTERNAL_COMMENTS_MARKER,
 )
@@ -255,6 +259,9 @@ class ConfigTimerPopup(QuickConfigGui):
         self.katrain.update_state()
 
 
+HUMAN_SL_MODEL_URL = "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz"
+
+
 class NewGamePopup(QuickConfigGui):
     mode = StringProperty("newgame")
 
@@ -265,6 +272,9 @@ class NewGamePopup(QuickConfigGui):
 
         self.rules_spinner.value_refs = [name for abbr, name in katrain.engine.RULESETS_ABBR]
         self.bind(mode=self.update_playername)
+        for player in self.player_setup.players.values():
+            player.player_type.bind(on_select=self.prompt_for_human_model)
+            player.player_subtype_ai.bind(on_select=self.prompt_for_human_model)
         Clock.schedule_once(self.update_from_current_game, 0.1)
 
     def normalized_rules(self):
@@ -288,6 +298,49 @@ class NewGamePopup(QuickConfigGui):
             if name and SGF_INTERNAL_COMMENTS_MARKER not in name:
                 self.player_name[bw].text = name if self.mode == "editgame" else ""
 
+    def human_model_required(self):
+        return (
+            self.mode == "newgame"
+            and self.katrain.engine.human_model_configured is False
+            and any(
+                player.player_type.input_value == PLAYER_AI
+                and player.player_subtype_ai.input_value in {AI_HUMAN, AI_PRO}
+                for player in self.player_setup.players.values()
+            )
+        )
+
+    def prompt_for_human_model(self, *_args):
+        if not self.popup or not self.popup._window or not self.human_model_required():
+            return
+        content = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(10))
+        content.add_widget(Label(text=i18n._("human model prompt"), text_size=(dp(420), None), halign="center"))
+        buttons = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(10))
+        dialog = Popup(title=i18n._("engine settings"), content=content, size_hint=(None, None), size=(dp(480), dp(220)))
+        cancel = Button(text=i18n._("human model cancel"))
+        confirm = Button(text=i18n._("human model open settings"))
+        cancel.bind(on_release=dialog.dismiss)
+
+        def open_settings(*_args):
+            dialog.dismiss()
+            self.popup.dismiss()
+            self.katrain._do_config_popup()
+            settings = self.katrain.config_popup.content
+
+            def start_setup(_dt):
+                settings.check_models()
+                if not settings.humanlike_model_path.text.strip() and len(settings.humanlike_model_files.value_keys) > 1:
+                    settings.humanlike_model_path.text = settings.humanlike_model_files.value_keys[1]
+                else:
+                    settings.download_models(human_only=True)
+
+            Clock.schedule_once(start_setup, 0)
+
+        confirm.bind(on_release=open_settings)
+        buttons.add_widget(cancel)
+        buttons.add_widget(confirm)
+        content.add_widget(buttons)
+        dialog.open()
+
     def update_from_current_game(self, *args):  # set rules and komi
         rules = self.normalized_rules()
         self.km.text = str(self.katrain.game.root.komi)
@@ -295,6 +348,9 @@ class NewGamePopup(QuickConfigGui):
             self.rules_spinner.select_key(rules.strip())
 
     def update_config(self, save_to_file=True, close_popup=True):
+        if self.human_model_required():
+            self.prompt_for_human_model()
+            return
         super().update_config(save_to_file=save_to_file, close_popup=close_popup)
         props = self.collect_properties(self)
         self.katrain.log(f"Mode: {self.mode}, settings: {self.katrain.config('game')}", OUTPUT_DEBUG)
@@ -484,7 +540,7 @@ class BaseConfigPopup(QuickConfigGui):
     }
     MODELS = {
         "old 15 block model": "https://github.com/lightvector/KataGo/releases/download/v1.3.2/g170e-b15c192-s1672170752-d466197061.txt.gz",
-        "Human-like model": "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz",
+        "Human-like model": HUMAN_SL_MODEL_URL,
     }
     MODEL_DESC = {
         # Transformer models, require KataGo v1.17.0 or later
@@ -638,16 +694,18 @@ class BaseConfigPopup(QuickConfigGui):
         self.katago_files.value_keys = ["", ""] + [path for path, desc in kata_files]
         self.katago_files.text = katas_available_msg
 
-    def download_models(self, *_largs):
+    def download_models(self, *_largs, human_only=False):
         if time.time() - self.last_clicked_download_models > 5:
             self.last_clicked_download_models = time.time()
-            threading.Thread(target=self._download_models, daemon=True).start()
+            threading.Thread(target=self._download_models, args=(human_only,), daemon=True).start()
 
-    def _download_models(self):
+    def _download_models(self, human_only=False):
         def download_complete(req, tmp_path, path, model):
             try:
                 os.rename(tmp_path, path)
                 self.katrain.log(f"Download of {model} complete -> {path}", OUTPUT_INFO)
+                if model == "Human-like model" and not self.humanlike_model_path.text.strip():
+                    self.humanlike_model_path.text = path
             except Exception as e:
                 self.katrain.log(f"Download of {model} complete, but could not move file: {e}", OUTPUT_ERROR)
             self.check_models()
@@ -662,7 +720,7 @@ class BaseConfigPopup(QuickConfigGui):
 
         dist_models = {k: v for k, v in self.katrain.config("dist_models", {}).items() if k in self.MODEL_ENDPOINTS}
 
-        for name, url in self.MODEL_ENDPOINTS.items():
+        for name, url in ({} if human_only else self.MODEL_ENDPOINTS).items():
             try:
                 http = urllib3.PoolManager()
                 response = http.request("GET", url)
@@ -676,7 +734,8 @@ class BaseConfigPopup(QuickConfigGui):
         self.katrain._config["dist_models"] = dist_models
         self.katrain.save_config(key="dist_models")
 
-        for name, url in {**self.MODELS, **dist_models}.items():
+        models = {"Human-like model": self.MODELS["Human-like model"]} if human_only else {**self.MODELS, **dist_models}
+        for name, url in models.items():
             filename = os.path.split(url)[1]
             if not any(
                 os.path.split(f)[1] == filename for f in self.model_files.values + self.humanlike_model_files.values

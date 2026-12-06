@@ -1035,3 +1035,29 @@ msgstr "在棋盘上显示手数（按 'm' 键切换）"
 
 msgid "general:anim_pv_moves"
 msgstr "演示变化时显示的手数（0 表示不演示）"
+
+#. TODO
+msgid "human model required"
+msgstr ""
+"Human-like and Professional play need the Human SL model. Set it up or "
+"choose another AI."
+
+#. TODO
+msgid "human model no policy"
+msgstr ""
+"KataGo did not return a human policy. Check the Human SL model on the "
+"selected engine or choose another AI."
+
+#. TODO
+msgid "human model prompt"
+msgstr ""
+"Human-like play needs the Human SL model. Open engine settings to download "
+"it, then save the settings?"
+
+#. TODO
+msgid "human model cancel"
+msgstr "Cancel"
+
+#. TODO
+msgid "human model open settings"
+msgstr "Open settings"
