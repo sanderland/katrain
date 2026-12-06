@@ -1049,9 +1049,15 @@ msgstr ""
 "selected engine or choose another AI."
 
 #. TODO
-msgid "human model setup button"
-msgstr "Set up Human SL model"
+msgid "human model prompt"
+msgstr ""
+"Human-like play needs the Human SL model. Open engine settings to download "
+"it, then save the settings?"
 
 #. TODO
-msgid "human model install failed"
-msgstr "Could not set up the Human SL model. Try again or choose another AI."
+msgid "human model cancel"
+msgstr "Cancel"
+
+#. TODO
+msgid "human model open settings"
+msgstr "Open settings"
