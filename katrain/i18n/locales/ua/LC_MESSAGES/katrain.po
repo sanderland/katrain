@@ -1142,3 +1142,23 @@ msgstr "Показувати номери ходів на дошці (перем
 msgid "general:anim_pv_moves"
 msgstr ""
 "Скільки ходів показувати під час анімації послідовності (0 — не анімувати)"
+
+#. TODO
+msgid "human model required"
+msgstr ""
+"Human-like and Professional play need the Human SL model. Set it up or "
+"choose another AI."
+
+#. TODO
+msgid "human model no policy"
+msgstr ""
+"KataGo did not return a human policy. Check the Human SL model on the "
+"selected engine or choose another AI."
+
+#. TODO
+msgid "human model setup button"
+msgstr "Set up Human SL model"
+
+#. TODO
+msgid "human model install failed"
+msgstr "Could not set up the Human SL model. Try again or choose another AI."

@@ -763,6 +763,25 @@
     PlayerSetupBlock:
         size_hint: 1, 2
         id: player_setup
+    HideyBoxLayout:
+        size_hint_y: 1.45 if root.human_model_required else EPSILON
+        orientation: 'vertical'
+        SmallDescriptionLabel:
+            text: i18n._("human model required")
+        BoxLayout:
+            size_hint_y: 0.65
+            AnchorLayout:
+                AutoSizedRoundedRectangleButton:
+                    text: i18n._("human model setup button")
+                    size_hint: None, 0.95
+                    disabled: root.human_model_installing
+                    on_release: root.setup_human_model()
+            BoxLayout:
+                id: human_model_download
+                orientation: 'vertical'
+        SmallDescriptionLabel:
+            text: root.human_model_status
+            size_hint_y: 0.5 if root.human_model_status else EPSILON
     GridLayout:
         rows: 3
         cols: 3
@@ -915,6 +934,8 @@
                 padding_x: 15
                 size_hint: None,0.66
                 text: i18n._(root.mode)
+                id: start_game_button
+                disabled: root.human_model_required
                 on_press: root.update_config(True)
 
 

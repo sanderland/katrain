@@ -56,6 +56,9 @@ class BaseEngine:  # some common elements between analysis and contribute engine
     ]
     RULESETS = {fromkey: name for abbr, name in RULESETS_ABBR for fromkey in [abbr, name]}
 
+    # None means KaTrain cannot tell (for example, a remote or custom engine).
+    human_model_configured = None
+
     def __init__(self, katrain, config):
         self.katrain = katrain
         self.config = config
@@ -135,6 +138,7 @@ class KataGoEngine(BaseEngine):
             self.command = config["altcommand"]
             self.shell = True
         else:
+            self.human_model_configured = False
             model = find_package_resource(config["model"])
             cfg = find_package_resource(config["config"])
             exe = self.get_engine_path(config.get("katago", "").strip())
@@ -149,6 +153,7 @@ class KataGoEngine(BaseEngine):
                 human_model_path = find_package_resource(humanlike_model)
                 if os.path.isfile(human_model_path):
                     self.command += ["-human-model", human_model_path]
+                    self.human_model_configured = True
                 else:
                     self.katrain.log(f"Human model not found at {human_model_path}", OUTPUT_ERROR)
             self.command += [

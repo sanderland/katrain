@@ -3,8 +3,10 @@ import json
 import os
 import re
 import stat
+import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Tuple, Union
 from zipfile import ZipFile
 
@@ -25,13 +27,16 @@ from katrain.core.ai import ai_rank_estimation, game_report
 from katrain.core.constants import (
     AI_CONFIG_DEFAULT,
     AI_DEFAULT,
+    AI_HUMAN,
     AI_KEY_PROPERTIES,
     AI_OPTION_VALUES,
+    AI_PRO,
     AI_STRATEGIES_RECOMMENDED_ORDER,
     DATA_FOLDER,
     OUTPUT_DEBUG,
     OUTPUT_ERROR,
     OUTPUT_INFO,
+    PLAYER_AI,
     PLAYER_HUMAN,
     SGF_INTERNAL_COMMENTS_MARKER,
 )
@@ -255,8 +260,14 @@ class ConfigTimerPopup(QuickConfigGui):
         self.katrain.update_state()
 
 
+HUMAN_SL_MODEL_URL = "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz"
+
+
 class NewGamePopup(QuickConfigGui):
     mode = StringProperty("newgame")
+    human_model_required = BooleanProperty(False)
+    human_model_installing = BooleanProperty(False)
+    human_model_status = StringProperty("")
 
     def __init__(self, katrain):
         super().__init__(katrain)
@@ -265,6 +276,10 @@ class NewGamePopup(QuickConfigGui):
 
         self.rules_spinner.value_refs = [name for abbr, name in katrain.engine.RULESETS_ABBR]
         self.bind(mode=self.update_playername)
+        self.bind(mode=self.refresh_human_model_requirement)
+        for player in self.player_setup.players.values():
+            player.player_type.bind(on_select=self.refresh_human_model_requirement)
+            player.player_subtype_ai.bind(on_select=self.refresh_human_model_requirement)
         Clock.schedule_once(self.update_from_current_game, 0.1)
 
     def normalized_rules(self):
@@ -288,13 +303,92 @@ class NewGamePopup(QuickConfigGui):
             if name and SGF_INTERNAL_COMMENTS_MARKER not in name:
                 self.player_name[bw].text = name if self.mode == "editgame" else ""
 
+    def refresh_human_model_requirement(self, *_args):
+        self.human_model_required = (
+            self.mode == "newgame"
+            and self.katrain.engine.human_model_configured is False
+            and any(
+                player.player_type.input_value == PLAYER_AI
+                and player.player_subtype_ai.input_value in {AI_HUMAN, AI_PRO}
+                for player in self.player_setup.players.values()
+            )
+        )
+
+    def setup_human_model(self):
+        self.refresh_human_model_requirement()
+        if self.human_model_installing or not self.human_model_required:
+            return
+
+        target = Path(DATA_FOLDER).expanduser() / HUMAN_SL_MODEL_URL.rsplit("/", 1)[-1]
+        self.human_model_installing = True
+        self.human_model_status = ""
+        engine_at_start = self.katrain.engine
+
+        def select_model():
+            self.human_model_installing = False
+            # Don't change an engine the user switched to while this downloaded.
+            if (
+                self.katrain.engine is not engine_at_start
+                or resolve_engine_backend(self.katrain.config("engine")) != "local"
+            ):
+                return
+            self.katrain._config["engine"]["humanlike_model"] = str(target)
+            self.katrain.save_config(key="engine")
+            if self.katrain.config_popup:
+                self.katrain.config_popup.content.humanlike_model_path.text = str(target)
+            self.katrain.restart_engine()
+            self.refresh_human_model_requirement()
+
+        def failed(error, temporary=None):
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self.human_model_installing = False
+            self.human_model_status = i18n._("human model install failed")
+            self.katrain.log(f"Human SL model setup failed: {error}", OUTPUT_ERROR)
+
+        try:
+            if target.is_file() and target.stat().st_size > 0:
+                select_model()
+                return
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix="human-sl-", suffix=".part", delete=False) as f:
+                temporary = Path(f.name)
+        except OSError as error:
+            failed(error)
+            return
+
+        def downloaded(_req):
+            try:
+                if temporary.stat().st_size == 0:
+                    raise OSError("download was empty")
+                temporary.replace(target)
+            except OSError as error:
+                failed(error, temporary)
+                return
+            select_model()
+
+        ProgressLoader(
+            self.ids.human_model_download,
+            download_url=HUMAN_SL_MODEL_URL,
+            path_to_file=str(temporary),
+            download_complete=downloaded,
+            download_error=lambda _req, error: failed(error, temporary),
+        )
+
     def update_from_current_game(self, *args):  # set rules and komi
+        self.refresh_human_model_requirement()
         rules = self.normalized_rules()
         self.km.text = str(self.katrain.game.root.komi)
         if rules is not None:
             self.rules_spinner.select_key(rules.strip())
 
     def update_config(self, save_to_file=True, close_popup=True):
+        self.refresh_human_model_requirement()
+        if self.human_model_required:
+            return
         super().update_config(save_to_file=save_to_file, close_popup=close_popup)
         props = self.collect_properties(self)
         self.katrain.log(f"Mode: {self.mode}, settings: {self.katrain.config('game')}", OUTPUT_DEBUG)
@@ -484,7 +578,7 @@ class BaseConfigPopup(QuickConfigGui):
     }
     MODELS = {
         "old 15 block model": "https://github.com/lightvector/KataGo/releases/download/v1.3.2/g170e-b15c192-s1672170752-d466197061.txt.gz",
-        "Human-like model": "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz",
+        "Human-like model": HUMAN_SL_MODEL_URL,
     }
     MODEL_DESC = {
         # Transformer models, require KataGo v1.17.0 or later
