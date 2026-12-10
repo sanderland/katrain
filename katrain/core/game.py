@@ -481,6 +481,7 @@ class Game(BaseGame):
                     cn.parent.children = [c for c in cn.parent.children if c != cn]
                     self.current_node = cn.parent
                     self._calculate_groups()
+                self.katrain.controls.move_tree.invalidate_layout()
             return
         super().undo(n_times=n_times, stop_on_mistake=stop_on_mistake)
 
@@ -782,7 +783,7 @@ class Game(BaseGame):
                     node.remove_shortcut()
                 cn.add_shortcut(new_node)
 
-            self.katrain.controls.move_tree.redraw_tree_trigger()
+            self.katrain.controls.move_tree.invalidate_layout()
             request_analysis_for_node(new_node)
 
         request_analysis_for_node(cn)
@@ -807,6 +808,7 @@ class Game(BaseGame):
             undo = len(node.parent.children) <= num_undos
 
         node.auto_undo = undo
+        self.katrain.controls.move_tree.invalidate_layout()
         if undo:
             self.undo(1)
             self.katrain.controls.set_status(
