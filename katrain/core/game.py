@@ -451,14 +451,30 @@ class Game(BaseGame):
             engine = {"B": engine, "W": engine}
         self.engines = engine
 
+        self._analysis_lock = threading.Lock()
         self.insert_mode = False
         self.insert_after = None
         self.region_of_interest = None
 
         threading.Thread(
-            target=lambda: self.analyze_all_nodes(analyze_fast=analyze_fast, even_if_present=False),
+            target=lambda: self.analyze_main_line(analyze_fast=analyze_fast),
             daemon=True,
         ).start()  # return faster, but bypass Kivy Clock
+
+    def _analyze_node_if_needed(self, node, priority=PRIORITY_DEFAULT, analyze_fast=False):
+        with self._analysis_lock:
+            if node.analysis_exists or node.analysis_visits_requested:
+                return
+            if node.analysis_from_sgf and node.load_analysis():
+                return
+            node.clear_analysis()
+            node.analyze(self.engines[node.next_player], priority=priority, analyze_fast=analyze_fast)
+
+    def analyze_main_line(self, priority=PRIORITY_GAME_ANALYSIS, analyze_fast=False):
+        node = self.root
+        while node:
+            self._analyze_node_if_needed(node, priority=priority, analyze_fast=analyze_fast)
+            node = node.children[0] if node.children else None
 
     def analyze_all_nodes(self, priority=PRIORITY_GAME_ANALYSIS, analyze_fast=False, even_if_present=True):
         for node in self.root.nodes_in_tree:
@@ -472,6 +488,9 @@ class Game(BaseGame):
             self.katrain.controls.set_status(i18n._("finish inserting before navigating"), STATUS_ERROR)
             return
         super().set_current_node(node)
+        if hasattr(self, "engines"):
+            for path_node in node.nodes_from_root:
+                self._analyze_node_if_needed(path_node)
 
     def undo(self, n_times=1, stop_on_mistake=None):
         if self.insert_mode:  # in insert mode, undo = delete
