@@ -146,6 +146,14 @@ class KaTrainGui(Screen, KaTrainBase):
 
         self.animate_contributing = False
         self.message_queue = Queue()
+        self._gui_update_lock = threading.Lock()
+        self._pending_gui_node = None
+        self._pending_gui_redraw_board = False
+        self._window_is_resizing = False
+        self._window_resize_event = None
+        self._resize_redraw_event = None
+        self._gui_update_trigger = Clock.create_trigger(self._flush_gui_update, 0.05)
+        Window.bind(on_resize=self._on_window_resize)
 
         self.last_key_down = None
         self.last_focus_event = 0
@@ -246,9 +254,10 @@ class KaTrainGui(Screen, KaTrainBase):
         else:
             self.controls.players["W"].active = False
             self.controls.players["B"].active = True
-        self.board_controls.mid_circles_container.clear_widgets()
-        self.board_controls.mid_circles_container.add_widget(bot)
-        self.board_controls.mid_circles_container.add_widget(top)
+        if self.board_controls.mid_circles_container.children != [top, bot]:
+            self.board_controls.mid_circles_container.clear_widgets()
+            self.board_controls.mid_circles_container.add_widget(bot)
+            self.board_controls.mid_circles_container.add_widget(top)
 
         self.controls.players["W"].captures = prisoners["W"]
         self.controls.players["B"].captures = prisoners["B"]
@@ -270,6 +279,54 @@ class KaTrainGui(Screen, KaTrainBase):
         self.controls.update_timer(1)
         # update move tree
         self.controls.move_tree.current_node = self.game.current_node
+
+    def _schedule_gui_update(self, cn, redraw_board=False):
+        with self._gui_update_lock:
+            self._pending_gui_node = cn
+            self._pending_gui_redraw_board |= redraw_board
+            should_schedule = not self._window_is_resizing
+        if should_schedule:
+            self._gui_update_trigger()
+
+    def _flush_gui_update(self, _dt):
+        with self._gui_update_lock:
+            if self._window_is_resizing:
+                return
+            cn = self._pending_gui_node
+            redraw_board = self._pending_gui_redraw_board
+            self._pending_gui_node = None
+            self._pending_gui_redraw_board = False
+        if cn is not None:
+            self.update_gui(cn, redraw_board=redraw_board)
+
+    def _on_window_resize(self, *_args):
+        with self._gui_update_lock:
+            self._window_is_resizing = True
+        self._gui_update_trigger.cancel()
+        if self._resize_redraw_event is not None:
+            self._resize_redraw_event.cancel()
+            self._resize_redraw_event = None
+        if self._window_resize_event is not None:
+            self._window_resize_event.cancel()
+        self._window_resize_event = Clock.schedule_once(self._finish_window_resize, 0.15)
+
+    def _finish_window_resize(self, _dt):
+        self._window_resize_event = None
+        self.pos = (0, 0)
+        self.size = Window.size
+        with self._gui_update_lock:
+            self._window_is_resizing = False
+            has_pending_update = self._pending_gui_node is not None
+        if has_pending_update:
+            self._gui_update_trigger()
+        self._resize_redraw_event = Clock.schedule_once(self._finish_resize_redraws, 0)
+
+    def _finish_resize_redraws(self, _dt):
+        self._resize_redraw_event = None
+        if self._window_is_resizing:
+            return
+        self.board_gui.finish_resize_redraw(0, force=True)
+        self.controls.move_tree.finish_resize_redraw(0)
 
     def update_state(self, redraw_board=False):  # redirect to message queue thread
         self("update_state", redraw_board=redraw_board)
@@ -315,7 +372,7 @@ class KaTrainGui(Screen, KaTrainBase):
                     self.game.analyze_extra("ponder")
                 else:
                     self.engine.stop_pondering()
-        Clock.schedule_once(lambda _dt: self.update_gui(cn, redraw_board=redraw_board), -1)  # trigger?
+        self._schedule_gui_update(cn, redraw_board=redraw_board)
 
     def update_player(self, bw, **kwargs):
         super().update_player(bw, **kwargs)
@@ -946,6 +1003,10 @@ class KaTrainApp(App):
             Window.left = win_left
             Window.top = win_top
 
+        # Resize the layout tree only after the window reaches its final size.
+        self.gui.size_hint = (None, None)
+        self.gui.pos = (0, 0)
+        self.gui.size = Window.size
         return self.gui
 
     def on_language(self, _instance, language):

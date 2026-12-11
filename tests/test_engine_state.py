@@ -168,6 +168,36 @@ class TestGameLocking:
         assert set(expected.stones) == set(game.stones)
 
 
+class TestGameTreeAnalysis:
+    def test_analysis_starts_with_main_line_and_analyzes_variation_on_navigation(self, katrain):
+        class RecordingEngine:
+            def __init__(self):
+                self.requested = []
+                self.lock = threading.Lock()
+                self.main_line_requested = threading.Event()
+
+            def request_analysis(self, node, **_kwargs):
+                node.analysis_visits_requested = max(node.analysis_visits_requested, 1)
+                with self.lock:
+                    self.requested.append(node)
+                    if len(self.requested) == 3:
+                        self.main_line_requested.set()
+
+        root = GameNode(properties={"SZ": 19})
+        main_one = GameNode(parent=root, move=Move((0, 0), player="B"))
+        main_two = GameNode(parent=main_one, move=Move((1, 0), player="W"))
+        variation_one = GameNode(parent=root, move=Move((2, 0), player="B"))
+        variation_two = GameNode(parent=variation_one, move=Move((3, 0), player="W"))
+        engine = RecordingEngine()
+
+        game = Game(katrain, engine, move_tree=root)
+        assert engine.main_line_requested.wait(timeout=5), "main-line analysis was not scheduled"
+        assert engine.requested == [root, main_one, main_two]
+
+        game.set_current_node(variation_two)
+        assert engine.requested == [root, main_one, main_two, variation_one, variation_two]
+
+
 class FakeNode:
     """Just the bits of GameNode that the AI wait loops read."""
 
