@@ -38,3 +38,41 @@ def test_navigation_reuses_move_tree_layout():
     canvas.invalidate_layout()
     canvas.draw_move_tree(branches[0], None)
     assert canvas._current_marker is not current_marker
+
+
+def test_scrolling_redraws_only_visible_nodes():
+    root = GameNode(properties={"SZ": 19})
+    nodes = [root]
+    parent = root
+    for x in range(20):
+        parent = GameNode(parent=parent, move=Move((x, 0), player="B"))
+        nodes.append(parent)
+
+    canvas = _MoveTreeCanvasForTest()
+    scroll_view = SimpleNamespace(
+        min_height=50,
+        width=60,
+        height=60,
+        scroll_x=0,
+        scroll_y=0,
+        redraw_tree_trigger=lambda *_: None,
+        scroll_to_pixel=lambda *_: None,
+        bind=lambda **_kwargs: None,
+    )
+    canvas.scroll_view_widget = scroll_view
+    canvas.draw_move_tree(nodes[-1], None)
+    left_nodes = {
+        node for node, pos in canvas.move_xy_pos.items()
+        if canvas._get_visible_bounds()[0] <= pos[0] <= canvas._get_visible_bounds()[2]
+    }
+
+    scroll_view.scroll_x = 1
+    canvas._redraw_visible_tree()
+    right_nodes = {
+        node for node, pos in canvas.move_xy_pos.items()
+        if canvas._get_visible_bounds()[0] <= pos[0] <= canvas._get_visible_bounds()[2]
+    }
+
+    assert left_nodes != right_nodes
+    assert nodes[-1] in right_nodes
+    assert root not in right_nodes

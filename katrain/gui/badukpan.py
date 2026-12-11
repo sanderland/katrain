@@ -6,9 +6,10 @@ from typing import List, Optional
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
+from kivy.graphics import Fbo
 from kivy.graphics.context_instructions import Color, PopMatrix, PushMatrix, Rotate, Translate
 from kivy.graphics.texture import Texture
-from kivy.graphics.vertex_instructions import Ellipse, Line, Rectangle
+from kivy.graphics.vertex_instructions import Ellipse, Line, Mesh, Rectangle
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, ListProperty, NumericProperty, ObjectProperty
 from kivy.uix.boxlayout import BoxLayout
@@ -48,6 +49,11 @@ class BadukPanWidget(Widget):
         self.rotation_degree = 0
         self.grid_size = 0
         self.stone_size = 0
+        self._board_contents_fbo = None
+        self._board_contents_fbo_size = None
+        self._grid_geometry = None
+        self._resize_redraw_pending = False
+        self._resize_redraw_event = None
         self.selecting_region_of_interest = False
         self.region_of_interest = []
         self.draw_coords_enabled = True
@@ -57,19 +63,20 @@ class BadukPanWidget(Widget):
         self.animating_pv_index = None
         self.last_mouse_pos = (0, 0)
         Window.bind(mouse_pos=self.on_mouse_pos)
-        self.redraw_board_contents_trigger = Clock.create_trigger(self.draw_board_contents, 0.05)
-        self.redraw_trigger = Clock.create_trigger(self.redraw, 0.05)
+        self.redraw_board_contents_trigger = Clock.create_trigger(self.request_board_contents_redraw, 0.05)
+        self.redraw_trigger = self.schedule_resize_redraw
         self.redraw_hover_contents_trigger = Clock.create_trigger(self.draw_hover_contents, 0.01)
         self.bind(size=self.redraw_trigger, pos=self.redraw_trigger)
         Clock.schedule_interval(self.animate_pv, 0.1)
 
     def reset_rotation(self):
+        self.ghost_stone = None
         while self.rotation_degree:
             self.rotate_gridpos()
 
     def toggle_coordinates(self):
         self.draw_coords_enabled = not self.draw_coords_enabled
-        self.redraw_trigger()
+        self.redraw()
         return self.draw_coords_enabled
 
     def get_enable_coordinates(self):
@@ -222,9 +229,33 @@ class BadukPanWidget(Widget):
         self.redraw_hover_contents_trigger()  # remove ghost
 
     # drawing functions
+    def schedule_resize_redraw(self, *_args):
+        if not self._resize_redraw_pending:
+            self._resize_redraw_pending = True
+            self.ghost_stone = None
+            self.redraw_board_contents_trigger.cancel()
+            self.redraw_hover_contents_trigger.cancel()
+            self.canvas.after.clear()
+        if self._resize_redraw_event is not None:
+            self._resize_redraw_event.cancel()
+        self._resize_redraw_event = Clock.schedule_once(self.finish_resize_redraw, 0.05)
+
+    def finish_resize_redraw(self, _dt, force=False):
+        if not self._resize_redraw_pending and not force:
+            return
+        if self._resize_redraw_event is not None:
+            self._resize_redraw_event.cancel()
+        self._resize_redraw_event = None
+        self._resize_redraw_pending = False
+        self.redraw()
+
     def redraw(self, *_args):
         self.draw_board()
         self.draw_board_contents()
+
+    def request_board_contents_redraw(self, *_args):
+        if not self._resize_redraw_pending:
+            self.draw_board_contents()
 
     def draw_stone(
         self,
@@ -239,6 +270,7 @@ class BadukPanWidget(Widget):
         ownership=None,
         loss=None,
         depth=None,
+        draw_base=True,
     ):
         stone_size = self.stone_size * scale
         if ownership is not None:
@@ -250,12 +282,13 @@ class BadukPanWidget(Widget):
                     alpha = Theme.STONE_MIN_ALPHA
         else:
             (owner, other) = ("B", "W")  # prevent errors in unused unset vars
-        Color(1, 1, 1, alpha)
-        Rectangle(
-            pos=(self.gridpos[y][x][0] - stone_size, self.gridpos[y][x][1] - stone_size),
-            size=(2 * stone_size, 2 * stone_size),
-            texture=cached_texture(Theme.STONE_TEXTURE[player]),
-        )
+        if draw_base:
+            Color(1, 1, 1, alpha)
+            Rectangle(
+                pos=(self.gridpos[y][x][0] - stone_size, self.gridpos[y][x][1] - stone_size),
+                size=(2 * stone_size, 2 * stone_size),
+                texture=cached_texture(Theme.STONE_TEXTURE[player]),
+            )
         # Draw ownership marks on stones; the mark is a square with an outline.
         if (ownership is not None or loss is not None) and (
             Theme.STONE_MARKS == "all" or (Theme.STONE_MARKS == "weak" and player != owner)
@@ -313,6 +346,55 @@ class BadukPanWidget(Widget):
             Color(*Theme.MOVE_NUMBER_COLORS[player])
             draw_text(pos=self.gridpos[y][x], text=text, font_size=self.stone_size * 0.9, font_name="Roboto")
 
+    def draw_stone_bases(self, stones):
+        for player in Move.PLAYERS:
+            vertices = []
+            indices = []
+            for stone in stones:
+                if stone.player != player:
+                    continue
+                x, y = self.gridpos[stone.coords[1]][stone.coords[0]]
+                size = self.stone_size
+                vertex_index = len(vertices) // 4
+                vertices.extend(
+                    (
+                        x - size,
+                        y - size,
+                        0,
+                        1,
+                        x + size,
+                        y - size,
+                        1,
+                        1,
+                        x + size,
+                        y + size,
+                        1,
+                        0,
+                        x - size,
+                        y + size,
+                        0,
+                        0,
+                    )
+                )
+                indices.extend(
+                    (
+                        vertex_index,
+                        vertex_index + 1,
+                        vertex_index + 2,
+                        vertex_index,
+                        vertex_index + 2,
+                        vertex_index + 3,
+                    )
+                )
+            if vertices:
+                Color(1, 1, 1, 1)
+                Mesh(
+                    vertices=vertices,
+                    indices=indices,
+                    mode="triangles",
+                    texture=cached_texture(Theme.STONE_TEXTURE[player]),
+                )
+
     def eval_color(self, points_lost, show_dots_for_class: List[bool] = None) -> Optional[List[float]]:
         i = evaluation_class(points_lost, self.trainer_config["eval_thresholds"])
         colors = Theme.EVAL_COLORS[self.trainer_config["theme"]]
@@ -342,17 +424,19 @@ class BadukPanWidget(Widget):
                 w, h, board_width_with_margins, board_height_with_margins
             )
             self.stone_size = self.calculate_stone_size(self.grid_size)
-            # if not initiated or if changed
-            if (
-                self.gridpos is None
-                or abs(
-                    self.pos[0]
-                    + extra_px_margin_x
-                    + math.floor(grid_spaces_margin_x[0] * self.grid_size + 0.5)
-                    - self.initial_gridpos_x[0]
-                )
-                > 0.001
-            ):
+            geometry = (
+                round(self.pos[0], 4),
+                round(self.pos[1], 4),
+                w,
+                h,
+                board_size_x,
+                board_size_y,
+                tuple(grid_spaces_margin_x),
+                tuple(grid_spaces_margin_y),
+            )
+            geometry_changed = self._grid_geometry != geometry
+            gridpos_initialized = False
+            if geometry_changed:
                 self.initial_gridpos_x, self.initial_gridpos_y = self.initialize_gridpos_x_y(
                     board_size_x,
                     board_size_y,
@@ -362,8 +446,17 @@ class BadukPanWidget(Widget):
                     extra_px_margin_y,
                     self.grid_size,
                 )
-                if self.rotation_degree == 0:
+                self._grid_geometry = geometry
+                if (
+                    self.gridpos is None
+                    or len(self.gridpos) != board_size_y
+                    or len(self.gridpos[0]) != board_size_x
+                ):
                     self.initialize_gridpos()
+                    gridpos_initialized = True
+                elif self.rotation_degree == 0:
+                    self.initialize_gridpos()
+                    gridpos_initialized = True
 
             if (self.rotation_degree == 90 or self.rotation_degree == 270) and board_size_x != board_size_y:
                 # Note that we use the board_size_y, board_size_x order for this rotation.
@@ -377,15 +470,7 @@ class BadukPanWidget(Widget):
                 current_gridpos_x = self.initial_gridpos_x[:]
                 current_gridpos_y = self.initial_gridpos_y[:]
 
-            # if window size got changed
-            if (
-                self.gridpos[0][0][0] not in current_gridpos_x
-                or self.gridpos[0][0][1] not in current_gridpos_y
-                or (
-                    self.gridpos[len(self.gridpos) - 1][len(self.gridpos[0]) - 1][0] in current_gridpos_x
-                    or self.gridpos[len(self.gridpos) - 1][len(self.gridpos[0]) - 1][1] in current_gridpos_y
-                )
-            ):
+            if geometry_changed and self.rotation_degree != 0 and not gridpos_initialized:
                 self.resize_board()
 
             self.draw_board_background(
@@ -505,11 +590,13 @@ class BadukPanWidget(Widget):
         sorted_current_gridpos_x.sort()
         sorted_current_gridpos_y = list(set(current_gridpos_y))
         sorted_current_gridpos_y.sort()
+        x_indexes = {pos: index for index, pos in enumerate(sorted_current_gridpos_x)}
+        y_indexes = {pos: index for index, pos in enumerate(sorted_current_gridpos_y)}
 
         for yi in range(len(self.gridpos)):
             for xi in range(len(self.gridpos[0])):
-                index_x = sorted_current_gridpos_x.index(self.gridpos[yi][xi][0])
-                index_y = sorted_current_gridpos_y.index(self.gridpos[yi][xi][1])
+                index_x = x_indexes[self.gridpos[yi][xi][0]]
+                index_y = y_indexes[self.gridpos[yi][xi][1]]
                 if self.rotation_degree == 90 or self.rotation_degree == 270:
                     self.gridpos[yi][xi] = [rotated_gridpos_x[index_x], rotated_gridpos_y[index_y]]
                 else:
@@ -605,8 +692,32 @@ class BadukPanWidget(Widget):
         ownership_grid = None
         loss_grid = None
 
-        with self.canvas:
-            self.canvas.clear()
+        fbo_size = (max(1, round(self.width)), max(1, round(self.height)))
+        # Keep resize headroom so one-pixel window changes don't reallocate the FBO.
+        resize_chunk = 64
+        fbo_capacity = tuple(
+            ((size + resize_chunk - 1) // resize_chunk) * resize_chunk for size in fbo_size
+        )
+        if self._board_contents_fbo is None:
+            self._board_contents_fbo = Fbo(size=fbo_capacity)
+            self._board_contents_fbo_size = fbo_capacity
+        else:
+            allocated_size = self._board_contents_fbo_size
+            resize_fbo = tuple(
+                capacity
+                if size <= capacity and size >= capacity - 2 * resize_chunk
+                else ((size + resize_chunk - 1) // resize_chunk) * resize_chunk
+                for size, capacity in zip(fbo_size, allocated_size)
+            )
+            if resize_fbo != allocated_size:
+                self._board_contents_fbo.size = resize_fbo
+                self._board_contents_fbo_size = resize_fbo
+            fbo_capacity = resize_fbo
+        fbo = self._board_contents_fbo
+        fbo.clear()
+        with fbo:
+            PushMatrix()
+            Translate(-self.x, -self.y, 0)
             current_node = katrain.game.current_node
 
             # ownership - allow one move out of date for smooth animation,
@@ -638,15 +749,21 @@ class BadukPanWidget(Widget):
             drawn_stone = {}
             for m in katrain.game.stones:
                 has_stone[m.coords] = m.player
+            batch_stones = ownership_grid is None and not (
+                current_node.is_root and katrain.debug_level >= 3
+            )
+            if batch_stones:
+                self.draw_stone_bases(katrain.game.stones)
 
             show_dots_for = {
                 p: self.trainer_config["eval_show_ai"] or katrain.players_info[p].human for p in Move.PLAYERS
             }
             show_dots_for_class = self.trainer_config["show_dots"]
-            nodes = katrain.game.current_node.nodes_from_root
+            node = current_node
+            node_index = 0
             realized_points_lost = None
 
-            for i, node in enumerate(nodes[::-1]):  # reverse order!
+            while node is not None:
                 points_lost = node.points_lost
                 evalscale = 1
                 if points_lost and realized_points_lost:
@@ -660,12 +777,14 @@ class BadukPanWidget(Widget):
                         current_node.move and m.coords == current_node.move.coords
                     ) and not current_node.ownership
                     if has_stone.get(m.coords) and not drawn_stone.get(m.coords):  # skip captures, last only for
-                        move_eval_on = not all_dots_off and show_dots_for.get(m.player) and i < show_n_eval
+                        move_eval_on = (
+                            not all_dots_off and show_dots_for.get(m.player) and node_index < show_n_eval
+                        )
                         if move_eval_on and points_lost is not None:
                             evalcol = self.eval_color(points_lost, show_dots_for_class)
                         else:
                             evalcol = None
-                        inner = Theme.STONE_COLORS[m.opponent] if i == 0 and m not in placements else None
+                        inner = Theme.STONE_COLORS[m.opponent] if node_index == 0 and m not in placements else None
                         drawn_stone[m.coords] = m.player
                         self.draw_stone(
                             x=m.coords[0],
@@ -681,8 +800,13 @@ class BadukPanWidget(Widget):
                             ),
                             loss=loss_grid[m.coords[1]][m.coords[0]] if loss_grid else None,
                             depth=node.depth if katrain.show_move_num else None,
+                            draw_base=not batch_stones,
                         )
+                if len(drawn_stone) == len(has_stone):
+                    break
                 realized_points_lost = node.parent_realized_points_lost
+                node = node.parent
+                node_index += 1
 
             if katrain.game.current_node.is_root and katrain.debug_level >= 3:  # secret ;)
                 for y in range(0, board_size_y):
@@ -760,6 +884,26 @@ class BadukPanWidget(Widget):
                             pass_btn.height / 2,
                             (*colors[pol_order][:3], Theme.GHOST_ALPHA),
                         )
+
+            PopMatrix()
+
+        fbo.bind()
+        try:
+            fbo.clear_buffer()
+        finally:
+            fbo.release()
+        fbo.draw()
+        with self.canvas:
+            self.canvas.clear()
+            Color(1, 1, 1, 1)
+            texture_x = fbo_size[0] / fbo_capacity[0]
+            texture_y = fbo_size[1] / fbo_capacity[1]
+            Rectangle(
+                texture=fbo.texture,
+                pos=self.pos,
+                size=self.size,
+                tex_coords=(0, 0, texture_x, 0, texture_x, texture_y, 0, texture_y),
+            )
 
         self.redraw_hover_contents_trigger()
 
