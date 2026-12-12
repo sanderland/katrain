@@ -88,7 +88,7 @@ class BaseGame:
             if not bypass_config:
                 default_properties.update(
                     {
-                        "SZ": katrain.config("game/size"),
+                        "SZ": katrain.config("game/size") or 19,
                         "KM": katrain.config("game/komi"),
                         "RU": katrain.config("game/rules"),
                     }
