@@ -125,12 +125,7 @@ jobs:
     - name: Setup Python, uv, and PyInstaller
       uses: ./.github/actions/setup-python-uv
 
-    - name: Install Metal backend dependencies
-      if: matrix.backend == 'METAL'
-      run: HOMEBREW_NO_AUTO_UPDATE=1 brew install libzip ninja protobuf abseil
-
-    - name: Build static libzip for KataGo (Intel)
-      if: matrix.backend == 'OPENCL'
+    - name: Build static libzip for KataGo
       run: |
         # Kivy's macOS wheel bundles SDL2. Avoid Homebrew upgrades and its
         # unsupported Intel source-build dependency tree.
@@ -146,28 +141,53 @@ jobs:
         cmake --build libzip-build --parallel 2
         cmake --install libzip-build
 
+    - name: Build static Metal backend dependencies
+      if: matrix.backend == 'METAL'
+      run: |
+        curl -fsSL -o abseil.tar.gz https://github.com/abseil/abseil-cpp/archive/refs/tags/20240722.0.tar.gz
+        echo "f50e5ac311a81382da7fa75b97310e4b9006474f9560ac46f54a9967f07d4ae3  abseil.tar.gz" | shasum -a 256 -c -
+        curl -fsSL -o protobuf.tar.gz https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protobuf-29.3.tar.gz
+        echo "008a11cc56f9b96679b4c285fd05f46d317d685be3ab524b2a310be0fbad987e  protobuf.tar.gz" | shasum -a 256 -c -
+        tar xf abseil.tar.gz
+        tar xf protobuf.tar.gz
+        cmake -S abseil-cpp-20240722.0 -B abseil-build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/katago-deps" \
+          -DCMAKE_CXX_STANDARD=17 -DBUILD_SHARED_LIBS=OFF -DABSL_ENABLE_INSTALL=ON \
+          -DABSL_PROPAGATE_CXX_STD=ON -DABSL_BUILD_TESTING=OFF
+        cmake --build abseil-build --parallel 3
+        cmake --install abseil-build
+        cmake -S protobuf-29.3 -B protobuf-build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/katago-deps" \
+          -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/katago-deps" -DCMAKE_CXX_STANDARD=17 \
+          -DBUILD_SHARED_LIBS=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF \
+          -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_ABSL_PROVIDER=package
+        cmake --build protobuf-build --parallel 3
+        cmake --install protobuf-build
+
     - name: Build KataGo
       run: |
         rm -f katrain/KataGo/katago katrain/KataGo/*.dll katrain/KataGo/katago.exe
         git clone --depth 1 --branch v1.19.0 https://github.com/lightvector/KataGo.git ../KataGo
         pushd ../KataGo/cpp
-        extra_cmake_args=()
-        if [ "${{ matrix.backend }}" = OPENCL ]; then
-          OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
-          test -f "$OPENSSL_ROOT_DIR/lib/libssl.a"
-          test -f "$OPENSSL_ROOT_DIR/lib/libcrypto.a"
-          extra_cmake_args+=(
-            -DLIBZIP_LIBRARY="$RUNNER_TEMP/katago-deps/lib/libzip.a"
-            -DLIBZIP_INCLUDE_DIR_ZIP="$RUNNER_TEMP/katago-deps/include"
-            -DLIBZIP_INCLUDE_DIR_ZIPCONF="$RUNNER_TEMP/katago-deps/include"
-            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE
-          )
+        OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+        test -f "$OPENSSL_ROOT_DIR/lib/libssl.a"
+        test -f "$OPENSSL_ROOT_DIR/lib/libcrypto.a"
+        export PATH="$RUNNER_TEMP/katago-deps/bin:$PATH"
+        export PKG_CONFIG_PATH="$RUNNER_TEMP/katago-deps/lib/pkgconfig"
+        if [ "${{ matrix.backend }}" = METAL ]; then
+          # Include private static dependencies of protobuf and Abseil.
+          python3 -c 'from pathlib import Path; p = Path("external/katagocoreml/CMakeLists.txt"); s = p.read_text(); assert "KATAGOCOREML_ALL_DEPS_LDFLAGS" in s; p.write_text(s.replace("KATAGOCOREML_ALL_DEPS_LDFLAGS", "KATAGOCOREML_ALL_DEPS_STATIC_LDFLAGS"))'
         fi
-        cmake -G Ninja . -DUSE_BACKEND=${{ matrix.backend }} -DBUILD_DISTRIBUTED=1 "${extra_cmake_args[@]}"
+        cmake -G Ninja . -DUSE_BACKEND=${{ matrix.backend }} -DBUILD_DISTRIBUTED=1 \
+          -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/katago-deps" \
+          -DLIBZIP_LIBRARY="$RUNNER_TEMP/katago-deps/lib/libzip.a" \
+          -DLIBZIP_INCLUDE_DIR_ZIP="$RUNNER_TEMP/katago-deps/include" \
+          -DLIBZIP_INCLUDE_DIR_ZIPCONF="$RUNNER_TEMP/katago-deps/include" \
+          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE
         cmake --build . -j$(sysctl -n hw.ncpu)
         ./katago version
         # The standalone engine must not depend on Homebrew on the user's Mac.
-        if [ "${{ matrix.backend }}" = OPENCL ] && otool -L katago | grep -E '/(opt/homebrew|usr/local)/'; then
+        if otool -L katago | grep -E '/(opt/homebrew|usr/local)/'; then
           echo "KataGo links to a Homebrew library" >&2
           exit 1
         fi
