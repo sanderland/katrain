@@ -180,7 +180,7 @@ wheels = [
 
 [[package]]
 name = "katrain"
-version = "1.20.2"
+version = "1.21.0"
 source = { editable = "." }
 dependencies = [
     { name = "certifi" },
