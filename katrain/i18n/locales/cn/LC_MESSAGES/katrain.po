@@ -1035,3 +1035,18 @@ msgstr "在棋盘上显示手数（按 'm' 键切换）"
 
 msgid "general:anim_pv_moves"
 msgstr "演示变化时显示的手数（0 表示不演示）"
+
+msgid "human model required"
+msgstr "人类风格和职业棋手模式需要 Human SL 模型。请设置模型或选择其他 AI。"
+
+msgid "human model no policy"
+msgstr "KataGo 未返回人类策略。请检查所选引擎的 Human SL 模型，或选择其他 AI。"
+
+msgid "human model prompt"
+msgstr "人类风格对弈需要 Human SL 模型。要打开引擎设置下载模型并保存设置吗？"
+
+msgid "human model cancel"
+msgstr "取消"
+
+msgid "human model open settings"
+msgstr "打开设置"

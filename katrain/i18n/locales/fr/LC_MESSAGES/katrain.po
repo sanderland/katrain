@@ -1096,3 +1096,24 @@ msgid "general:anim_pv_moves"
 msgstr ""
 "Nombre de coups affichés lors de l'animation d'une séquence (0 pour "
 "désactiver)"
+
+msgid "human model required"
+msgstr ""
+"Les modes Humain et Professionnel nécessitent le modèle Human SL. "
+"Configurez-le ou choisissez une autre IA."
+
+msgid "human model no policy"
+msgstr ""
+"KataGo n’a pas renvoyé de politique humaine. Vérifiez le modèle Human SL du "
+"moteur sélectionné ou choisissez une autre IA."
+
+msgid "human model prompt"
+msgstr ""
+"Le jeu de type humain nécessite le modèle Human SL. Ouvrir les paramètres du"
+" moteur pour le télécharger et enregistrer les paramètres ?"
+
+msgid "human model cancel"
+msgstr "Annuler"
+
+msgid "human model open settings"
+msgstr "Ouvrir les paramètres"

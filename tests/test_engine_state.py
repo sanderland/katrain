@@ -239,3 +239,22 @@ class TestDiscardedAnalysis:
 
         assert done.wait(timeout=5), "generate_ai_move kept waiting for analysis that was discarded"
         assert [(None, None)] == result
+
+
+@pytest.mark.parametrize("model", ["not-configured", "missing", "installed", "custom"])
+def test_human_model_tracks_the_local_engine_command(katrain, monkeypatch, tmp_path, model):
+    monkeypatch.setattr(KataGoEngine, "get_engine_path", lambda *_: "katago")
+    monkeypatch.setattr(KataGoEngine, "start", lambda *_: None)
+    config = {"model": "main-model", "config": "katago.cfg"}
+    path = tmp_path / "human.bin.gz"
+    if model != "not-configured":
+        config["humanlike_model"] = str(path)
+    if model == "installed":
+        path.write_bytes(b"sample")
+    if model == "custom":
+        config.update(backend="custom", altcommand="custom-analysis-command")
+
+    engine = KataGoEngine(katrain, config)
+
+    assert engine.human_model_configured is {"installed": True, "custom": None}.get(model, False)
+    assert ("-human-model" in engine.command) == (model == "installed")

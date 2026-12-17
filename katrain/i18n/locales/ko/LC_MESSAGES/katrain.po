@@ -1025,3 +1025,19 @@ msgstr "바둑판에 수순 표시 ('m' 키로 전환)"
 
 msgid "general:anim_pv_moves"
 msgstr "수순 애니메이션에서 표시할 수순 수 (0이면 애니메이션 안 함)"
+
+msgid "human model required"
+msgstr "인간형 및 프로 대국에는 Human SL 모델이 필요합니다. 모델을 설정하거나 다른 AI를 선택하세요."
+
+msgid "human model no policy"
+msgstr ""
+"KataGo가 인간 착수 확률을 반환하지 않았습니다. 선택한 엔진의 Human SL 모델을 확인하거나 다른 AI를 선택하세요."
+
+msgid "human model prompt"
+msgstr "인간형 대국에는 Human SL 모델이 필요합니다. 엔진 설정을 열어 모델을 다운로드하고 설정을 저장하시겠습니까?"
+
+msgid "human model cancel"
+msgstr "취소"
+
+msgid "human model open settings"
+msgstr "설정 열기"

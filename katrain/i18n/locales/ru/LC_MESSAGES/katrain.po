@@ -1055,3 +1055,24 @@ msgid "general:anim_pv_moves"
 msgstr ""
 "Сколько ходов показывать при анимации последовательности (0 — не "
 "анимировать)"
+
+msgid "human model required"
+msgstr ""
+"Для игры в человеческом и профессиональном стиле нужна модель Human SL. "
+"Настройте её или выберите другой ИИ."
+
+msgid "human model no policy"
+msgstr ""
+"KataGo не вернул человеческую политику ходов. Проверьте модель Human SL "
+"выбранного движка или выберите другой ИИ."
+
+msgid "human model prompt"
+msgstr ""
+"Для игры в человеческом стиле нужна модель Human SL. Открыть настройки "
+"движка, чтобы скачать её и сохранить настройки?"
+
+msgid "human model cancel"
+msgstr "Отмена"
+
+msgid "human model open settings"
+msgstr "Открыть настройки"

@@ -140,3 +140,10 @@ class TestBoard:
                     b.play(Move.from_gtp("B19", player="W"))
                 assert 4 == len(b.stones)
                 assert 0 == len(b.prisoners)
+
+
+def test_empty_configured_board_size_defaults_to_19():
+    katrain = MockKaTrain(force_package_config=True)
+    katrain._config["game"]["size"] = ""
+    game = Game(katrain, MockEngine())
+    assert game.board_size == (19, 19)

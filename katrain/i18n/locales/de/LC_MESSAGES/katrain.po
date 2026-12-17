@@ -1126,3 +1126,25 @@ msgstr "Zugnummern auf dem Brett anzeigen (mit 'm' umschalten)"
 msgid "general:anim_pv_moves"
 msgstr ""
 "Anzahl der Züge bei der Animation einer Zugfolge (0 = keine Animation)"
+
+msgid "human model required"
+msgstr ""
+"Für menschenähnliches und professionelles Spiel wird das Human-SL-Modell "
+"benötigt. Richten Sie es ein oder wählen Sie eine andere KI."
+
+msgid "human model no policy"
+msgstr ""
+"KataGo hat keine menschliche Policy zurückgegeben. Prüfen Sie das Human-SL-"
+"Modell der gewählten Engine oder wählen Sie eine andere KI."
+
+msgid "human model prompt"
+msgstr ""
+"Für menschenähnliches Spiel wird das Human-SL-Modell benötigt. Engine-"
+"Einstellungen öffnen, um es herunterzuladen und die Einstellungen zu "
+"speichern?"
+
+msgid "human model cancel"
+msgstr "Abbrechen"
+
+msgid "human model open settings"
+msgstr "Einstellungen öffnen"

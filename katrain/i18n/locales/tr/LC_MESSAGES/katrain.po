@@ -1156,3 +1156,24 @@ msgstr "Tahtada hamle numaralarını göster ('m' ile aç/kapat)"
 msgid "general:anim_pv_moves"
 msgstr ""
 "Bir varyant canlandırılırken gösterilecek hamle sayısı (0: canlandırma yok)"
+
+msgid "human model required"
+msgstr ""
+"İnsan benzeri ve profesyonel oyun için Human SL modeli gerekir. Modeli "
+"ayarlayın veya başka bir yapay zekâ seçin."
+
+msgid "human model no policy"
+msgstr ""
+"KataGo insan politikası döndürmedi. Seçili motorun Human SL modelini kontrol"
+" edin veya başka bir yapay zekâ seçin."
+
+msgid "human model prompt"
+msgstr ""
+"İnsan benzeri oyun için Human SL modeli gerekir. İndirmek ve ayarları "
+"kaydetmek için motor ayarları açılsın mı?"
+
+msgid "human model cancel"
+msgstr "İptal"
+
+msgid "human model open settings"
+msgstr "Ayarları aç"

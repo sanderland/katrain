@@ -1142,3 +1142,24 @@ msgstr "Показувати номери ходів на дошці (перем
 msgid "general:anim_pv_moves"
 msgstr ""
 "Скільки ходів показувати під час анімації послідовності (0 — не анімувати)"
+
+msgid "human model required"
+msgstr ""
+"Для гри в людському та професійному стилі потрібна модель Human SL. "
+"Налаштуйте її або виберіть інший ШІ."
+
+msgid "human model no policy"
+msgstr ""
+"KataGo не повернув людську політику ходів. Перевірте модель Human SL "
+"вибраного рушія або виберіть інший ШІ."
+
+msgid "human model prompt"
+msgstr ""
+"Для гри в людському стилі потрібна модель Human SL. Відкрити налаштування "
+"рушія, щоб завантажити її та зберегти налаштування?"
+
+msgid "human model cancel"
+msgstr "Скасувати"
+
+msgid "human model open settings"
+msgstr "Відкрити налаштування"
