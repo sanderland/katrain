@@ -1056,28 +1056,23 @@ msgstr ""
 "Сколько ходов показывать при анимации последовательности (0 — не "
 "анимировать)"
 
-#. TODO
 msgid "human model required"
 msgstr ""
-"Human-like and Professional play need the Human SL model. Set it up or "
-"choose another AI."
+"Для игры в человеческом и профессиональном стиле нужна модель Human SL. "
+"Настройте её или выберите другой ИИ."
 
-#. TODO
 msgid "human model no policy"
 msgstr ""
-"KataGo did not return a human policy. Check the Human SL model on the "
-"selected engine or choose another AI."
+"KataGo не вернул человеческую политику ходов. Проверьте модель Human SL "
+"выбранного движка или выберите другой ИИ."
 
-#. TODO
 msgid "human model prompt"
 msgstr ""
-"Human-like play needs the Human SL model. Open engine settings to download "
-"it, then save the settings?"
+"Для игры в человеческом стиле нужна модель Human SL. Открыть настройки "
+"движка, чтобы скачать её и сохранить настройки?"
 
-#. TODO
 msgid "human model cancel"
-msgstr "Cancel"
+msgstr "Отмена"
 
-#. TODO
 msgid "human model open settings"
-msgstr "Open settings"
+msgstr "Открыть настройки"

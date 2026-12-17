@@ -1143,28 +1143,23 @@ msgid "general:anim_pv_moves"
 msgstr ""
 "Скільки ходів показувати під час анімації послідовності (0 — не анімувати)"
 
-#. TODO
 msgid "human model required"
 msgstr ""
-"Human-like and Professional play need the Human SL model. Set it up or "
-"choose another AI."
+"Для гри в людському та професійному стилі потрібна модель Human SL. "
+"Налаштуйте її або виберіть інший ШІ."
 
-#. TODO
 msgid "human model no policy"
 msgstr ""
-"KataGo did not return a human policy. Check the Human SL model on the "
-"selected engine or choose another AI."
+"KataGo не повернув людську політику ходів. Перевірте модель Human SL "
+"вибраного рушія або виберіть інший ШІ."
 
-#. TODO
 msgid "human model prompt"
 msgstr ""
-"Human-like play needs the Human SL model. Open engine settings to download "
-"it, then save the settings?"
+"Для гри в людському стилі потрібна модель Human SL. Відкрити налаштування "
+"рушія, щоб завантажити її та зберегти налаштування?"
 
-#. TODO
 msgid "human model cancel"
-msgstr "Cancel"
+msgstr "Скасувати"
 
-#. TODO
 msgid "human model open settings"
-msgstr "Open settings"
+msgstr "Відкрити налаштування"

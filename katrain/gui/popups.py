@@ -259,6 +259,11 @@ class ConfigTimerPopup(QuickConfigGui):
         self.katrain.update_state()
 
 
+def human_model_exists(path):
+    path = path.strip()
+    return bool(path and os.path.isfile(find_package_resource(path, silent_errors=True)))
+
+
 HUMAN_SL_MODEL_URL = "https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz"
 
 
@@ -313,11 +318,21 @@ class NewGamePopup(QuickConfigGui):
         if not self.popup or not self.popup._window or not self.human_model_required():
             return
         content = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(10))
-        content.add_widget(Label(text=i18n._("human model prompt"), text_size=(dp(420), None), halign="center"))
+        content.add_widget(
+            Label(
+                text=i18n._("human model prompt"), font_name=i18n.font_name, text_size=(dp(420), None), halign="center"
+            )
+        )
         buttons = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(10))
-        dialog = Popup(title=i18n._("engine settings"), content=content, size_hint=(None, None), size=(dp(480), dp(220)))
-        cancel = Button(text=i18n._("human model cancel"))
-        confirm = Button(text=i18n._("human model open settings"))
+        dialog = Popup(
+            title=i18n._("engine settings"),
+            title_font=i18n.font_name,
+            content=content,
+            size_hint=(None, None),
+            size=(dp(480), dp(220)),
+        )
+        cancel = Button(text=i18n._("human model cancel"), font_name=i18n.font_name)
+        confirm = Button(text=i18n._("human model open settings"), font_name=i18n.font_name)
         cancel.bind(on_release=dialog.dismiss)
 
         def open_settings(*_args):
@@ -328,7 +343,9 @@ class NewGamePopup(QuickConfigGui):
 
             def start_setup(_dt):
                 settings.check_models()
-                if not settings.humanlike_model_path.text.strip() and len(settings.humanlike_model_files.value_keys) > 1:
+                if human_model_exists(settings.humanlike_model_path.text):
+                    return
+                if len(settings.humanlike_model_files.value_keys) > 1:
                     settings.humanlike_model_path.text = settings.humanlike_model_files.value_keys[1]
                 else:
                     settings.download_models(human_only=True)
@@ -704,7 +721,7 @@ class BaseConfigPopup(QuickConfigGui):
             try:
                 os.rename(tmp_path, path)
                 self.katrain.log(f"Download of {model} complete -> {path}", OUTPUT_INFO)
-                if model == "Human-like model" and not self.humanlike_model_path.text.strip():
+                if model == "Human-like model" and not human_model_exists(self.humanlike_model_path.text):
                     self.humanlike_model_path.text = path
             except Exception as e:
                 self.katrain.log(f"Download of {model} complete, but could not move file: {e}", OUTPUT_ERROR)

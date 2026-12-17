@@ -63,18 +63,27 @@ class TestAI:
 
 
 @pytest.mark.parametrize("strategy", [AI_HUMAN, AI_PRO])
-@pytest.mark.parametrize("failure", ["missing_local_model", "query_error", "missing_policy", "empty_policy"])
+@pytest.mark.parametrize(
+    "failure", ["missing_local_model", "query_error", "empty_result", "missing_policy", "empty_policy", "zero_policy"]
+)
 def test_human_style_does_not_play_a_fallback_move(strategy, failure):
     controller = KaTrainBase(force_package_config=True, debug_level=0)
     controller.log = Mock()
     engine = Mock(query_generation=0, human_model_configured=False if failure == "missing_local_model" else None)
     # A strong default-policy move is available, but must never be played as human-style.
     node = SimpleNamespace(player="W", next_player="B", policy_ranking=[(1.0, Move((0, 0), player="B"))])
-    game = SimpleNamespace(katrain=controller, current_node=node, engines={"W": engine}, play=Mock())
+    game = SimpleNamespace(
+        katrain=controller, current_node=node, engines={"W": engine}, board_size=(19, 19), play=Mock()
+    )
     if failure == "query_error":
         engine.request_analysis.side_effect = lambda *_, **kw: kw["error_callback"]({"error": "no Human SL"})
     else:
-        analysis = {"moveInfos": []} if failure == "missing_policy" else {"humanPolicy": []}
+        analysis = {
+            "empty_result": {},
+            "missing_policy": {"moveInfos": []},
+            "empty_policy": {"humanPolicy": []},
+            "zero_policy": {"humanPolicy": [0.0] * 362},
+        }.get(failure, {"humanPolicy": []})
         engine.request_analysis.side_effect = lambda *_, **kw: kw["callback"](analysis, False)
 
     assert generate_ai_move(game, strategy, controller.config(f"ai/{strategy}")) == (None, None)

@@ -1097,28 +1097,23 @@ msgstr ""
 "Nombre de coups affichés lors de l'animation d'une séquence (0 pour "
 "désactiver)"
 
-#. TODO
 msgid "human model required"
 msgstr ""
-"Human-like and Professional play need the Human SL model. Set it up or "
-"choose another AI."
+"Les modes Humain et Professionnel nécessitent le modèle Human SL. "
+"Configurez-le ou choisissez une autre IA."
 
-#. TODO
 msgid "human model no policy"
 msgstr ""
-"KataGo did not return a human policy. Check the Human SL model on the "
-"selected engine or choose another AI."
+"KataGo n’a pas renvoyé de politique humaine. Vérifiez le modèle Human SL du "
+"moteur sélectionné ou choisissez une autre IA."
 
-#. TODO
 msgid "human model prompt"
 msgstr ""
-"Human-like play needs the Human SL model. Open engine settings to download "
-"it, then save the settings?"
+"Le jeu de type humain nécessite le modèle Human SL. Ouvrir les paramètres du"
+" moteur pour le télécharger et enregistrer les paramètres ?"
 
-#. TODO
 msgid "human model cancel"
-msgstr "Cancel"
+msgstr "Annuler"
 
-#. TODO
 msgid "human model open settings"
-msgstr "Open settings"
+msgstr "Ouvrir les paramètres"

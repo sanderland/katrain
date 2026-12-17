@@ -1157,28 +1157,23 @@ msgid "general:anim_pv_moves"
 msgstr ""
 "Bir varyant canlandırılırken gösterilecek hamle sayısı (0: canlandırma yok)"
 
-#. TODO
 msgid "human model required"
 msgstr ""
-"Human-like and Professional play need the Human SL model. Set it up or "
-"choose another AI."
+"İnsan benzeri ve profesyonel oyun için Human SL modeli gerekir. Modeli "
+"ayarlayın veya başka bir yapay zekâ seçin."
 
-#. TODO
 msgid "human model no policy"
 msgstr ""
-"KataGo did not return a human policy. Check the Human SL model on the "
-"selected engine or choose another AI."
+"KataGo insan politikası döndürmedi. Seçili motorun Human SL modelini kontrol"
+" edin veya başka bir yapay zekâ seçin."
 
-#. TODO
 msgid "human model prompt"
 msgstr ""
-"Human-like play needs the Human SL model. Open engine settings to download "
-"it, then save the settings?"
+"İnsan benzeri oyun için Human SL modeli gerekir. İndirmek ve ayarları "
+"kaydetmek için motor ayarları açılsın mı?"
 
-#. TODO
 msgid "human model cancel"
-msgstr "Cancel"
+msgstr "İptal"
 
-#. TODO
 msgid "human model open settings"
-msgstr "Open settings"
+msgstr "Ayarları aç"

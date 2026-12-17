@@ -1647,7 +1647,7 @@ class HumanStyleStrategy(AIStrategy):
         wait_count = 0
         while True:
             self.raise_if_discarded(engine, self.cn.player)
-            if error or analysis:
+            if error or analysis is not None:
                 break
             time.sleep(0.01)
             wait_count += 1
@@ -1707,6 +1707,8 @@ class HumanStyleStrategy(AIStrategy):
 
         self.game.katrain.log(f"[HumanStyleStrategy]\n{top_moves_str}", OUTPUT_DEBUG)
 
+        if not moves:
+            raise HumanPolicyUnavailable(i18n._("human model no policy"))
         selected = weighted_selection_without_replacement(moves, 1)[0]
         move = selected[0]
         prob = selected[1]
