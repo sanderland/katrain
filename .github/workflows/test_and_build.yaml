@@ -136,7 +136,7 @@ jobs:
     - name: Build KataGo
       run: |
         rm -f katrain/KataGo/katago katrain/KataGo/*.dll katrain/KataGo/katago.exe
-        git clone --depth 1 --branch stable https://github.com/lightvector/KataGo.git ../KataGo
+        git clone --depth 1 --branch v1.19.0 https://github.com/lightvector/KataGo.git ../KataGo
         pushd ../KataGo/cpp
         cmake -G Ninja . -DUSE_BACKEND=${{ matrix.backend }} -DBUILD_DISTRIBUTED=1
         cmake --build . -j$(sysctl -n hw.ncpu)

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11, <3.14"
 
 [[package]]
@@ -180,7 +180,7 @@ wheels = [
 
 [[package]]
 name = "katrain"
-version = "1.20.1"
+version = "1.20.2"
 source = { editable = "." }
 dependencies = [
     { name = "certifi" },
