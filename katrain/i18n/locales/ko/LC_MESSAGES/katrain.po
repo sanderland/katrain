@@ -1025,3 +1025,29 @@ msgstr "바둑판에 수순 표시 ('m' 키로 전환)"
 
 msgid "general:anim_pv_moves"
 msgstr "수순 애니메이션에서 표시할 수순 수 (0이면 애니메이션 안 함)"
+
+#. TODO
+msgid "human model required"
+msgstr ""
+"Human-like and Professional play need the Human SL model. Set it up or "
+"choose another AI."
+
+#. TODO
+msgid "human model no policy"
+msgstr ""
+"KataGo did not return a human policy. Check the Human SL model on the "
+"selected engine or choose another AI."
+
+#. TODO
+msgid "human model prompt"
+msgstr ""
+"Human-like play needs the Human SL model. Open engine settings to download "
+"it, then save the settings?"
+
+#. TODO
+msgid "human model cancel"
+msgstr "Cancel"
+
+#. TODO
+msgid "human model open settings"
+msgstr "Open settings"

@@ -37,6 +37,7 @@ from katrain.core.constants import (
     PRIORITY_EXTRA_AI_QUERY,
 )
 from katrain.core.game import Game, GameNode, Move
+from katrain.core.lang import i18n
 from katrain.core.utils import evaluation_class, var_to_grid, weighted_selection_without_replacement
 
 # Decorator pattern for adding classes to the registry
@@ -236,6 +237,10 @@ def generate_local_tenuki_weights(ai_mode, ai_settings, policy_grid, cn, size):
 
 class AnalysisDiscardedException(Exception):
     """The analysis a strategy was waiting for was thrown away, so there is nothing left to wait for."""
+
+
+class HumanPolicyUnavailable(Exception):
+    """A human-style move can't be made without a policy from the Human SL model."""
 
 
 class AIStrategy(ABC):
@@ -1606,7 +1611,7 @@ class HumanStyleStrategy(AIStrategy):
                         f"[HumanStyleStrategy] Analysis contains moveInfos: {len(a.get('moveInfos', []))} moves",
                         OUTPUT_DEBUG,
                     )
-                    if "humanPolicy" in a:
+                    if a.get("humanPolicy"):
                         policy_sum = sum(a["humanPolicy"])
                         policy_max = max(a["humanPolicy"])
                         self.game.katrain.log(
@@ -1619,12 +1624,13 @@ class HumanStyleStrategy(AIStrategy):
             nonlocal error
             error = True
             self.game.katrain.log(f"[HumanStyleStrategy] Error in human analysis query: {a}", OUTPUT_ERROR)
-            self.game.katrain.log("[HumanStyleStrategy] Will attempt to fall back to policy move", OUTPUT_DEBUG)
 
         error = False
         self.game.katrain.log("[HumanStyleStrategy] Getting engine for player", OUTPUT_DEBUG)
         engine = self.game.engines[self.cn.player]
         self.game.katrain.log(f"[HumanStyleStrategy] Using engine for player {self.cn.player}", OUTPUT_DEBUG)
+        if getattr(engine, "human_model_configured", None) is False:
+            raise HumanPolicyUnavailable(i18n._("human model required"))
 
         self.game.katrain.log("[HumanStyleStrategy] Requesting analysis with human profile settings", OUTPUT_DEBUG)
         engine.request_analysis(
@@ -1656,26 +1662,8 @@ class HumanStyleStrategy(AIStrategy):
             OUTPUT_DEBUG,
         )
 
-        if error or not analysis:
-            self.game.katrain.log("[HumanStyleStrategy] Analysis failed or returned empty", OUTPUT_DEBUG)
-            # Fall back to policy
-            policy_move = self.cn.policy_ranking[0][1] if self.cn.policy_ranking else None
-            if policy_move:
-                self.game.katrain.log(
-                    f"[HumanStyleStrategy] Falling back to top policy move: {policy_move.gtp()}", OUTPUT_DEBUG
-                )
-                return policy_move, "Falling back to policy move due to error in human analysis."
-            else:
-                self.game.katrain.log(
-                    "[HumanStyleStrategy] No policy moves available for fallback - will return pass", OUTPUT_DEBUG
-                )
-                return Move(None, player=self.cn.next_player), "No valid moves found."
-
-        # Check if human policy is available
-        self.game.katrain.log("[HumanStyleStrategy] Processing analysis results", OUTPUT_DEBUG)
-        if "humanPolicy" not in analysis:
-            error_msg = "humanPolicy not found in analysis—have you downloaded and configured your human model yet?"
-            raise Exception(error_msg)
+        if error or not analysis or not analysis.get("humanPolicy"):
+            raise HumanPolicyUnavailable(i18n._("human model no policy"))
 
         self.game.katrain.log("[HumanStyleStrategy] Human policy found in analysis", OUTPUT_DEBUG)
         board_size = self.game.board_size
@@ -1750,6 +1738,9 @@ def generate_ai_move(game: Game, ai_mode: str, ai_settings: Dict) -> Tuple[Optio
         move, ai_thoughts = strategy.generate_move()
     except AnalysisDiscardedException as e:
         game.katrain.log(f"Discarding AI move: {e}", OUTPUT_DEBUG)
+        return None, None
+    except HumanPolicyUnavailable as e:
+        game.katrain.log(str(e), OUTPUT_ERROR)
         return None, None
 
     played_node = game.play(move, expected_node=strategy.cn)

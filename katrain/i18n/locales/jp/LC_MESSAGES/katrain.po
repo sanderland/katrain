@@ -1088,3 +1088,29 @@ msgstr "盤上に手数を表示する（'m' キーで切り替え）"
 
 msgid "general:anim_pv_moves"
 msgstr "手順アニメーションで表示する手数（0 でアニメーションしない）"
+
+#. TODO
+msgid "human model required"
+msgstr ""
+"Human-like and Professional play need the Human SL model. Set it up or "
+"choose another AI."
+
+#. TODO
+msgid "human model no policy"
+msgstr ""
+"KataGo did not return a human policy. Check the Human SL model on the "
+"selected engine or choose another AI."
+
+#. TODO
+msgid "human model prompt"
+msgstr ""
+"Human-like play needs the Human SL model. Open engine settings to download "
+"it, then save the settings?"
+
+#. TODO
+msgid "human model cancel"
+msgstr "Cancel"
+
+#. TODO
+msgid "human model open settings"
+msgstr "Open settings"
