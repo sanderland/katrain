@@ -190,7 +190,10 @@ jobs:
       run: |
         # Check that Kivy's wheel-provided SDL libraries survive packaging and
         # that the app creates a config and remains running on first launch.
-        find dist/KaTrain.app -iname '*sdl2*' -print | grep -q .
+        if ! find dist/KaTrain.app -iname '*sdl2*' -print | grep -q .; then
+          echo "::error::No SDL2 files found in the app bundle"
+          exit 1
+        fi
         export HOME="$RUNNER_TEMP/katrain-smoke-home"
         mkdir -p "$HOME"
         dist/KaTrain.app/Contents/MacOS/KaTrain > "$RUNNER_TEMP/katrain-smoke.log" 2>&1 &
@@ -198,8 +201,11 @@ jobs:
         trap 'kill "$app_pid" 2>/dev/null || true' EXIT
         sleep 20
         cat "$RUNNER_TEMP/katrain-smoke.log"
-        kill -0 "$app_pid"
-        test -f "$HOME/.katrain/config.json"
+        if ! kill -0 "$app_pid" || ! test -f "$HOME/.katrain/config.json"; then
+          details=$(tail -c 4000 "$RUNNER_TEMP/katrain-smoke.log" | tr '\n' ' ')
+          echo "::error::App startup failed or did not create its config: $details"
+          exit 1
+        fi
 
     - name: Sign the app (ad-hoc)
       run: codesign --force --deep --sign - dist/KaTrain.app
