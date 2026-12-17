@@ -125,21 +125,42 @@ jobs:
     - name: Setup Python, uv, and PyInstaller
       uses: ./.github/actions/setup-python-uv
 
-    - name: Install macOS dependencies
+    - name: Build static libzip for KataGo
       run: |
-        # Use the hosted image's internally consistent Homebrew state. Updating
-        # can upgrade unrelated dependencies (notably openssl@3) and fail in
-        # their post-install hooks.
-        HOMEBREW_NO_AUTO_UPDATE=1 brew install libzip ninja protobuf abseil
-        HOMEBREW_NO_AUTO_UPDATE=1 brew install --build-from-source sdl2 sdl2_image sdl2_ttf sdl2_mixer
+        # Kivy's macOS wheel bundles SDL2. Avoid Homebrew upgrades and its
+        # unsupported Intel source-build dependency tree.
+        curl -fsSL -o libzip.tar.gz https://libzip.org/download/libzip-1.11.4.tar.gz
+        echo "82e9f2f2421f9d7c2466bbc3173cd09595a88ea37db0d559a9d0a2dc60dc722e  libzip.tar.gz" | shasum -a 256 -c -
+        tar xf libzip.tar.gz
+        cmake -S libzip-1.11.4 -B libzip-build -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/katago-deps" \
+          -DBUILD_SHARED_LIBS=OFF -DBUILD_TOOLS=OFF -DBUILD_REGRESS=OFF \
+          -DBUILD_EXAMPLES=OFF -DBUILD_DOC=OFF -DBUILD_OSSFUZZ=OFF \
+          -DENABLE_COMMONCRYPTO=OFF -DENABLE_OPENSSL=OFF -DENABLE_GNUTLS=OFF \
+          -DENABLE_MBEDTLS=OFF -DENABLE_BZIP2=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF
+        cmake --build libzip-build --parallel 2
+        cmake --install libzip-build
 
     - name: Build KataGo
       run: |
         rm -f katrain/KataGo/katago katrain/KataGo/*.dll katrain/KataGo/katago.exe
         git clone --depth 1 --branch v1.19.0 https://github.com/lightvector/KataGo.git ../KataGo
         pushd ../KataGo/cpp
-        cmake -G Ninja . -DUSE_BACKEND=${{ matrix.backend }} -DBUILD_DISTRIBUTED=1
+        OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+        test -f "$OPENSSL_ROOT_DIR/lib/libssl.a"
+        test -f "$OPENSSL_ROOT_DIR/lib/libcrypto.a"
+        cmake -G Ninja . -DUSE_BACKEND=${{ matrix.backend }} -DBUILD_DISTRIBUTED=1 \
+          -DLIBZIP_LIBRARY="$RUNNER_TEMP/katago-deps/lib/libzip.a" \
+          -DLIBZIP_INCLUDE_DIR_ZIP="$RUNNER_TEMP/katago-deps/include" \
+          -DLIBZIP_INCLUDE_DIR_ZIPCONF="$RUNNER_TEMP/katago-deps/include" \
+          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE
         cmake --build . -j$(sysctl -n hw.ncpu)
+        ./katago version
+        # The standalone engine must not depend on Homebrew on the user's Mac.
+        if otool -L katago | grep -E '/(opt/homebrew|usr/local)/'; then
+          echo "KataGo links to a Homebrew library" >&2
+          exit 1
+        fi
         cp katago ../../katrain/katrain/KataGo/katago-osx
         popd
 
@@ -153,7 +174,22 @@ jobs:
         KIVY_HEADLESS: 1
         KIVY_NO_WINDOW: 1
         KIVY_GL_BACKEND: mock
-      run: uv run pyinstaller spec/katrain.spec --clean --noconfirm
+      run: uv run pyinstaller spec/KaTrain.spec --clean --noconfirm
+
+    - name: Smoke test macOS bundle
+      run: |
+        # Check that Kivy's wheel-provided SDL libraries survive packaging and
+        # that the app creates a config and remains running on first launch.
+        find dist/KaTrain.app -iname '*sdl2*' -print | grep -q .
+        export HOME="$RUNNER_TEMP/katrain-smoke-home"
+        mkdir -p "$HOME"
+        dist/KaTrain.app/Contents/MacOS/KaTrain > "$RUNNER_TEMP/katrain-smoke.log" 2>&1 &
+        app_pid=$!
+        trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+        sleep 20
+        cat "$RUNNER_TEMP/katrain-smoke.log"
+        kill -0 "$app_pid"
+        test -f "$HOME/.katrain/config.json"
 
     - name: Sign the app (ad-hoc)
       run: codesign --force --deep --sign - dist/KaTrain.app
