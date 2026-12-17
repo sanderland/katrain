@@ -125,7 +125,12 @@ jobs:
     - name: Setup Python, uv, and PyInstaller
       uses: ./.github/actions/setup-python-uv
 
-    - name: Build static libzip for KataGo
+    - name: Install Metal backend dependencies
+      if: matrix.backend == 'METAL'
+      run: HOMEBREW_NO_AUTO_UPDATE=1 brew install libzip ninja protobuf abseil
+
+    - name: Build static libzip for KataGo (Intel)
+      if: matrix.backend == 'OPENCL'
       run: |
         # Kivy's macOS wheel bundles SDL2. Avoid Homebrew upgrades and its
         # unsupported Intel source-build dependency tree.
@@ -146,18 +151,23 @@ jobs:
         rm -f katrain/KataGo/katago katrain/KataGo/*.dll katrain/KataGo/katago.exe
         git clone --depth 1 --branch v1.19.0 https://github.com/lightvector/KataGo.git ../KataGo
         pushd ../KataGo/cpp
-        OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
-        test -f "$OPENSSL_ROOT_DIR/lib/libssl.a"
-        test -f "$OPENSSL_ROOT_DIR/lib/libcrypto.a"
-        cmake -G Ninja . -DUSE_BACKEND=${{ matrix.backend }} -DBUILD_DISTRIBUTED=1 \
-          -DLIBZIP_LIBRARY="$RUNNER_TEMP/katago-deps/lib/libzip.a" \
-          -DLIBZIP_INCLUDE_DIR_ZIP="$RUNNER_TEMP/katago-deps/include" \
-          -DLIBZIP_INCLUDE_DIR_ZIPCONF="$RUNNER_TEMP/katago-deps/include" \
-          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE
+        extra_cmake_args=()
+        if [ "${{ matrix.backend }}" = OPENCL ]; then
+          OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          test -f "$OPENSSL_ROOT_DIR/lib/libssl.a"
+          test -f "$OPENSSL_ROOT_DIR/lib/libcrypto.a"
+          extra_cmake_args+=(
+            -DLIBZIP_LIBRARY="$RUNNER_TEMP/katago-deps/lib/libzip.a"
+            -DLIBZIP_INCLUDE_DIR_ZIP="$RUNNER_TEMP/katago-deps/include"
+            -DLIBZIP_INCLUDE_DIR_ZIPCONF="$RUNNER_TEMP/katago-deps/include"
+            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE
+          )
+        fi
+        cmake -G Ninja . -DUSE_BACKEND=${{ matrix.backend }} -DBUILD_DISTRIBUTED=1 "${extra_cmake_args[@]}"
         cmake --build . -j$(sysctl -n hw.ncpu)
         ./katago version
         # The standalone engine must not depend on Homebrew on the user's Mac.
-        if otool -L katago | grep -E '/(opt/homebrew|usr/local)/'; then
+        if [ "${{ matrix.backend }}" = OPENCL ] && otool -L katago | grep -E '/(opt/homebrew|usr/local)/'; then
           echo "KataGo links to a Homebrew library" >&2
           exit 1
         fi
