@@ -119,11 +119,14 @@ class GameNode(BaseGoNode["GameNode"]):
     ):
         properties = copy.copy(super().sgf_properties())
         note = self.note.strip()
-        if save_analysis and self.analysis_complete:
-            try:
-                properties["KT"] = analysis_dumps(self.analysis)
-            except Exception as e:
-                print(f"Error in saving analysis: {e}")
+        if save_analysis:
+            if self.analysis_complete:
+                try:
+                    properties["KT"] = analysis_dumps(self.analysis)
+                except Exception as e:
+                    print(f"Error in saving analysis: {e}")
+            elif self.analysis_from_sgf:
+                properties["KT"] = list(self.analysis_from_sgf)
         if self.points_lost and save_comments_class is not None and eval_thresholds is not None:
             show_class = save_comments_class[evaluation_class(self.points_lost, eval_thresholds)]
         else:
@@ -195,6 +198,7 @@ class GameNode(BaseGoNode["GameNode"]):
         find_alternatives=False,
         region_of_interest=None,
         report_every=REPORT_DT,
+        scheduled=False,
     ):
         engine.request_analysis(
             self,
@@ -210,6 +214,7 @@ class GameNode(BaseGoNode["GameNode"]):
             find_alternatives=find_alternatives,
             region_of_interest=region_of_interest,
             report_every=report_every,
+            scheduled=scheduled,
         )
 
     def update_move_analysis(self, move_analysis, move_gtp):

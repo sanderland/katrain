@@ -1,16 +1,19 @@
 """Regression tests for engine error handling and shared-state locking."""
 
+import json
 import queue
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from katrain.core.ai import STRATEGY_REGISTRY, AIStrategy, AnalysisDiscardedException, generate_ai_move
 from katrain.core.base_katrain import KaTrainBase
 from katrain.core.engine import BaseEngine, KataGoEngine
-from katrain.core.game import BaseGame, Game, IllegalMoveException, Move
-from katrain.core.game_node import GameNode
+from katrain.core.game import BaseGame, Game, IllegalMoveException, KaTrainSGF, Move
+from katrain.core.game_node import GameNode, analysis_dumps
+from katrain.core.remote_engine import RemoteKataGoEngine
 
 
 class MockKaTrain(KaTrainBase):
@@ -29,6 +32,7 @@ class StubEngine(KataGoEngine):
         BaseEngine.__init__(self, katrain, {})
         self.allow_recovery = False
         self.queries = {}
+        self.scheduled_queries = {}
         self.ponder_query = None
         self.query_counter = 0
         self.katago_process = None
@@ -166,6 +170,293 @@ class TestGameLocking:
         expected = BaseGame(katrain, move_tree=game.root)
         expected.set_current_node(game.current_node)
         assert set(expected.stones) == set(game.stones)
+
+
+class TestGameTreeAnalysis:
+    @staticmethod
+    def scheduling_game(katrain, monkeypatch, remote):
+        root = GameNode(properties={"SZ": 19})
+        main = GameNode(parent=root, move=Move((0, 0), player="B"))
+        variation = GameNode(parent=root, move=Move((1, 0), player="B"))
+        deeper = GameNode(parent=variation, move=Move((2, 0), player="W"))
+        if remote:
+            engine = RemoteKataGoEngine.__new__(RemoteKataGoEngine)
+            StubEngine.__init__(engine, katrain)
+            engine.sent_payloads = {}
+            engine.ws_send_lock = threading.Lock()
+            engine._closing = False
+            engine._conn_id = 1
+        else:
+            engine = StubEngine(katrain)
+        engine.config = {
+            "max_visits": 500,
+            "fast_visits": 20,
+            "_enable_ownership": False,
+            "wide_root_noise": 0,
+            "max_time": 10,
+        }
+        engine.override_settings = {}
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", lambda thread: thread.run())
+            game = Game(katrain, engine, move_tree=root)
+        return game, engine, main, variation, deeper
+
+    @staticmethod
+    def start_writer(engine):
+        messages = queue.Queue()
+
+        class Sink:
+            def write(self, payload):
+                messages.put(json.loads(payload))
+
+            def flush(self):
+                pass
+
+            def send(self, payload):
+                messages.put(json.loads(payload))
+
+        if isinstance(engine, RemoteKataGoEngine):
+            engine.ws = Sink()
+            writer = threading.Thread(target=engine._write_stdin_thread, args=(1,), daemon=True)
+        else:
+            engine.katago_process = SimpleNamespace(stdin=Sink())
+            writer = threading.Thread(target=engine._write_stdin_thread, daemon=True)
+        writer.start()
+        return writer, messages
+
+    @staticmethod
+    def stop_writer(engine, writer):
+        if isinstance(engine, RemoteKataGoEngine):
+            engine._closing = True
+        else:
+            engine.katago_process = None
+        writer.join(timeout=5)
+        assert not writer.is_alive()
+
+    @pytest.mark.parametrize("remote", [False, True], ids=["local", "remote"])
+    @pytest.mark.parametrize("state", ["queued", "sent", "completed"])
+    def test_selecting_fast_variation_ancestor_requests_full_visits(self, katrain, monkeypatch, remote, state):
+        game, engine, _, ancestor, deeper = self.scheduling_game(katrain, monkeypatch, remote)
+        game.set_current_node(deeper)
+        assert ancestor.analysis_visits_requested == 20
+        old_query, old_callback, *_ = next(item for item in list(engine.write_queue.queue) if item[4] is ancestor)
+        writer = None
+        try:
+            if state != "queued":
+                writer, messages = self.start_writer(engine)
+                initial = [messages.get(timeout=5) for _ in range(4)]
+                assert initial[-1]["id"] == old_query["id"]
+            if state == "completed":
+                with engine.thread_lock:
+                    engine.queries.pop(old_query["id"])
+                    if remote:
+                        engine.sent_payloads.pop(old_query["id"])
+                old_callback({"rootInfo": {"visits": 20}, "moveInfos": []}, False)
+            game.set_current_node(ancestor)
+            game.set_current_node(ancestor)
+            assert ancestor.analysis_visits_requested == 500
+            if state != "completed":
+                old_callback({}, False)  # A late result from the superseded request must be ignored.
+            else:
+                assert ancestor.root_visits == 20
+            if state == "queued":
+                writer, messages = self.start_writer(engine)
+            sent = [messages.get(timeout=5) for _ in range({"queued": 4, "sent": 2, "completed": 1}[state])]
+            assert sent[-1]["maxVisits"] == 500
+            assert sent[-1]["priority"] == 1000
+            if state == "sent":
+                assert sent[-2]["terminateId"] == old_query["id"]
+                assert old_query["id"] not in engine.queries
+                if remote:
+                    assert old_query["id"] not in engine.sent_payloads
+        finally:
+            if writer:
+                self.stop_writer(engine, writer)
+        assert messages.empty()
+        assert engine.write_queue.empty()
+
+    @pytest.mark.parametrize("remote", [False, True], ids=["local", "remote"])
+    @pytest.mark.parametrize("already_sent", [False, True], ids=["queued", "sent"])
+    def test_selecting_pending_main_line_promotes_priority(self, katrain, monkeypatch, remote, already_sent):
+        game, engine, main, _, _ = self.scheduling_game(katrain, monkeypatch, remote)
+        old_query, old_callback, *_ = next(item for item in list(engine.write_queue.queue) if item[4] is main)
+        assert old_query["priority"] == -100
+        writer = None
+        try:
+            if already_sent:
+                writer, messages = self.start_writer(engine)
+                initial = [messages.get(timeout=5) for _ in range(2)]
+                assert initial[-1]["id"] == old_query["id"]
+            game.set_current_node(main)
+            game.set_current_node(main)
+            old_callback({}, False)
+            if not already_sent:
+                writer, messages = self.start_writer(engine)
+            sent = [messages.get(timeout=5) for _ in range(2)]
+            assert sent[-1]["priority"] == 1000
+            assert sent[-1]["maxVisits"] == 500
+            if already_sent:
+                assert sent[-2]["terminateId"] == old_query["id"]
+                assert old_query["id"] not in engine.queries
+                if remote:
+                    assert old_query["id"] not in engine.sent_payloads
+        finally:
+            if writer:
+                self.stop_writer(engine, writer)
+        assert messages.empty()
+        assert engine.write_queue.empty()
+
+    def test_analysis_starts_with_main_line_and_analyzes_variation_on_navigation(self, katrain):
+        from katrain.core.constants import PRIORITY_DEFAULT, PRIORITY_GAME_ANALYSIS
+
+        class RecordingEngine:
+            def __init__(self):
+                self.requested = []
+                self.request_kwargs = {}
+                self.lock = threading.Lock()
+                self.main_line_requested = threading.Event()
+
+            def request_analysis(self, node, **kwargs):
+                node.analysis_visits_requested = max(node.analysis_visits_requested, 1)
+                with self.lock:
+                    self.requested.append(node)
+                    self.request_kwargs[node] = kwargs
+                    if len(self.requested) == 3:
+                        self.main_line_requested.set()
+
+        root = GameNode(properties={"SZ": 19})
+        main_one = GameNode(parent=root, move=Move((0, 0), player="B"))
+        main_two = GameNode(parent=main_one, move=Move((1, 0), player="W"))
+        variation_one = GameNode(parent=root, move=Move((2, 0), player="B"))
+        variation_two = GameNode(parent=variation_one, move=Move((3, 0), player="W"))
+        engine = RecordingEngine()
+
+        game = Game(katrain, engine, move_tree=root)
+        assert engine.main_line_requested.wait(timeout=5), "main-line analysis was not scheduled"
+        assert engine.requested == [root, main_one, main_two]
+
+        game.set_current_node(variation_two)
+        assert engine.requested == [root, main_one, main_two, variation_two, variation_one]
+        assert engine.request_kwargs[variation_two]["priority"] == PRIORITY_DEFAULT
+        assert engine.request_kwargs[variation_two]["analyze_fast"] is False
+        assert engine.request_kwargs[variation_one]["priority"] == PRIORITY_GAME_ANALYSIS
+        assert engine.request_kwargs[variation_one]["analyze_fast"] is True
+
+    def test_save_preserves_saved_analysis_on_unvisited_variation(self, katrain, monkeypatch, tmp_path):
+        board_size = 9
+        root = GameNode(properties={"SZ": board_size, "KTV": 1})
+        main_line = GameNode(parent=root, move=Move((0, 0), player="B"))
+        variation = GameNode(parent=root, move=Move((1, 0), player="W"))
+
+        main_analysis = {
+            "moves": {},
+            "root": {"visits": 10, "scoreLead": 1.0},
+            "ownership": [0.0] * (board_size * board_size),
+            "policy": [0.0] * (board_size * board_size + 1),
+            "completed": True,
+        }
+        variation_analysis = {
+            "moves": {},
+            "root": {"visits": 20, "scoreLead": 2.0},
+            "ownership": [0.0] * (board_size * board_size),
+            "policy": [0.0] * (board_size * board_size + 1),
+            "completed": True,
+        }
+        main_line.add_list_property("KT", analysis_dumps(main_analysis))
+        variation.add_list_property("KT", analysis_dumps(variation_analysis))
+        assert "KT" not in variation.properties
+
+        source_path = tmp_path / "source_branched.sgf"
+        source_path.write_text(root.sgf(save_analysis=True), encoding="utf-8")
+
+        loaded_root = KaTrainSGF.parse_file(str(source_path))
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", lambda thread: thread.run())
+            game = Game(katrain, MockEngine(), move_tree=loaded_root)
+
+        loaded_main = next(
+            node for node in game.root.nodes_in_tree if node.move is not None and node.move == main_line.move
+        )
+        loaded_variation = next(
+            node for node in game.root.nodes_in_tree if node.move is not None and node.move == variation.move
+        )
+        assert loaded_main.analysis_exists
+        assert not loaded_variation.analysis_exists
+
+        # Saving with analysis enabled preserves the unvisited variation's KT data.
+        saved_with_analysis = tmp_path / "saved_with_analysis.sgf"
+        saved_with_analysis.write_text(game.root.sgf(save_analysis=True), encoding="utf-8")
+        reopened = KaTrainSGF.parse_file(str(saved_with_analysis))
+        reopened_main = next(
+            node for node in reopened.nodes_in_tree if node.move is not None and node.move == main_line.move
+        )
+        reopened_variation = next(
+            node for node in reopened.nodes_in_tree if node.move is not None and node.move == variation.move
+        )
+        assert reopened_main.load_analysis()
+        assert reopened_main.analysis["root"]["visits"] == 10
+        assert reopened_variation.load_analysis()
+        assert reopened_variation.analysis["root"]["visits"] == 20
+
+        # Saving with analysis disabled must not leak KT data back into the SGF.
+        saved_without_analysis = tmp_path / "saved_without_analysis.sgf"
+        saved_without_analysis.write_text(game.root.sgf(save_analysis=False), encoding="utf-8")
+        reopened_clean = KaTrainSGF.parse_file(str(saved_without_analysis))
+        assert all(node.analysis_from_sgf is None for node in reopened_clean.nodes_in_tree)
+
+    def test_main_line_upgrades_fast_ancestor_queued_by_navigation(self, katrain, monkeypatch):
+        root = GameNode(properties={"SZ": 19})
+        main_one = GameNode(parent=root, move=Move((0, 0), player="B"))
+        main_two = GameNode(parent=main_one, move=Move((1, 0), player="W"))
+
+        engine = StubEngine(katrain)
+        engine.config = {
+            "max_visits": 500,
+            "fast_visits": 20,
+            "_enable_ownership": False,
+            "wide_root_noise": 0,
+            "max_time": 10,
+        }
+        engine.override_settings = {}
+
+        # Defer the startup analyze_main_line thread until after the user jumps to main_two.
+        deferred = []
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", lambda thread: deferred.append(thread))
+            game = Game(katrain, engine, move_tree=root)
+
+        game.set_current_node(main_two)
+        assert main_one.analysis_visits_requested == 20
+
+        for thread in deferred:
+            thread.run()
+
+        assert main_one.analysis_visits_requested == 500
+        writer, messages = self.start_writer(engine)
+        try:
+            sent = [messages.get(timeout=5) for _ in range(3)]
+        finally:
+            self.stop_writer(engine, writer)
+        visits_by_turns = {msg["analyzeTurns"][0]: msg["maxVisits"] for msg in sent}
+        assert visits_by_turns == {0: 500, 1: 500, 2: 500}
+
+    def test_selecting_node_after_terminate_queries_reanalyzes(self, katrain, monkeypatch):
+        game, engine, main, _, _ = self.scheduling_game(katrain, monkeypatch, remote=False)
+        assert main.analysis_visits_requested == 500
+
+        engine.terminate_queries()
+        assert main.analysis_visits_requested == 0
+
+        game.set_current_node(main)
+        assert main.analysis_visits_requested == 500
+        writer, messages = self.start_writer(engine)
+        try:
+            sent = [messages.get(timeout=5) for _ in range(2)]
+        finally:
+            self.stop_writer(engine, writer)
+        assert sent[0]["priority"] == 1000
+        assert sent[0]["maxVisits"] == 500
+        assert sent[0]["analyzeTurns"] == [1]
 
 
 class FakeNode:
