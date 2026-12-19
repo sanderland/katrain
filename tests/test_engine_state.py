@@ -7,9 +7,11 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from pysgf import GoGame
 
 from katrain.core.ai import STRATEGY_REGISTRY, AIStrategy, AnalysisDiscardedException, generate_ai_move
 from katrain.core.base_katrain import KaTrainBase
+from katrain.core.constants import ANALYSIS_FORMAT_VERSION, SGF_INTERNAL_COMMENTS_MARKER
 from katrain.core.engine import BaseEngine, KataGoEngine
 from katrain.core.game import BaseGame, Game, IllegalMoveException, KaTrainSGF, Move
 from katrain.core.game_node import GameNode, analysis_dumps
@@ -403,6 +405,217 @@ class TestGameTreeAnalysis:
         saved_without_analysis.write_text(game.root.sgf(save_analysis=False), encoding="utf-8")
         reopened_clean = KaTrainSGF.parse_file(str(saved_without_analysis))
         assert all(node.analysis_from_sgf is None for node in reopened_clean.nodes_in_tree)
+
+    @staticmethod
+    def saved_analysis(board_size, score_lead, visits=20, winrate=0.5, top_move="A1"):
+        return {
+            "moves": {
+                top_move: {
+                    "move": top_move,
+                    "order": 0,
+                    "visits": visits,
+                    "scoreLead": score_lead,
+                    "winrate": winrate,
+                    "prior": 0.5,
+                    "pv": [top_move],
+                }
+            },
+            "root": {"visits": visits, "scoreLead": score_lead, "winrate": winrate},
+            "ownership": [0.0] * (board_size * board_size),
+            "policy": [0.0] * (board_size * board_size + 1),
+            "completed": True,
+        }
+
+    def test_find_next_mistake_loads_saved_variation_analysis_without_queuing(self, katrain, monkeypatch, tmp_path):
+        board_size = 9
+        root = GameNode(properties={"SZ": board_size})
+        main_line = GameNode(parent=root, move=Move((0, 0), player="B"))
+        var_one = GameNode(parent=root, move=Move((1, 0), player="B"))
+        var_two = GameNode(parent=var_one, move=Move((2, 0), player="W"))
+        var_mistake = GameNode(parent=var_two, move=Move((3, 0), player="B"))
+        var_unanalyzed = GameNode(parent=var_mistake, move=Move((4, 0), player="W"))
+
+        root.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0)))
+        main_line.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0)))
+        var_one.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0)))
+        var_two.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0)))
+        var_mistake.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, -5.0)))
+
+        source_path = tmp_path / "variation_mistake.sgf"
+        source_path.write_text(root.sgf(save_analysis=True), encoding="utf-8")
+
+        requested = []
+
+        class RecordingEngine:
+            def request_analysis(self, node, **kwargs):
+                requested.append(node)
+
+        loaded_root = KaTrainSGF.parse_file(str(source_path))
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", lambda thread: thread.run())
+            game = Game(katrain, RecordingEngine(), move_tree=loaded_root)
+
+        node_by_move = {node.move: node for node in game.root.nodes_in_tree if node.move is not None}
+        loaded_var_one = node_by_move[var_one.move]
+        loaded_var_two = node_by_move[var_two.move]
+        loaded_var_mistake = node_by_move[var_mistake.move]
+        loaded_var_unanalyzed = node_by_move[var_unanalyzed.move]
+
+        game.set_current_node(loaded_var_one)
+        assert loaded_var_one.analysis_exists
+        assert not loaded_var_two.analysis_exists
+        assert not loaded_var_mistake.analysis_exists
+        assert requested == []
+
+        game.redo(9999, stop_on_mistake=1.5)
+        assert game.current_node is loaded_var_two
+        assert loaded_var_two.analysis_exists
+        assert loaded_var_mistake.analysis_exists
+        assert requested == []
+
+        # Scanning past the mistake into unanalyzed moves must not queue engine work.
+        game.redo(9999, stop_on_mistake=1.5)
+        assert game.current_node is loaded_var_two
+        assert not loaded_var_unanalyzed.analysis_exists
+        assert requested == []
+
+    def test_replaying_existing_move_uses_saved_analysis_without_query(self, katrain, monkeypatch, tmp_path):
+        board_size = 9
+        root = GameNode(properties={"SZ": board_size})
+        main_line = GameNode(parent=root, move=Move((0, 0), player="B"))
+        saved_var = GameNode(parent=root, move=Move((1, 0), player="B"))
+        unanalyzed_var = GameNode(parent=root, move=Move((2, 0), player="B"))
+
+        root.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0, visits=10)))
+        main_line.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0, visits=10)))
+        saved_var.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 2.5, visits=25)))
+
+        source_path = tmp_path / "replay_existing.sgf"
+        source_path.write_text(root.sgf(save_analysis=True), encoding="utf-8")
+
+        requested = []
+
+        class RecordingEngine:
+            def request_analysis(self, node, **kwargs):
+                requested.append(node)
+
+        loaded_root = KaTrainSGF.parse_file(str(source_path))
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", lambda thread: thread.run())
+            game = Game(katrain, RecordingEngine(), move_tree=loaded_root)
+
+        node_by_move = {node.move: node for node in game.root.nodes_in_tree if node.move is not None}
+        loaded_saved_var = node_by_move[saved_var.move]
+        loaded_unanalyzed_var = node_by_move[unanalyzed_var.move]
+        assert not loaded_saved_var.analysis_exists
+        assert requested == []
+
+        played = game.play(saved_var.move)
+        assert played is loaded_saved_var
+        assert loaded_saved_var.analysis_exists
+        assert loaded_saved_var.root_visits == 25
+        assert loaded_saved_var.score == 2.5
+        assert requested == []
+
+        game.set_current_node(game.root)
+        played_unanalyzed = game.play(unanalyzed_var.move)
+        assert played_unanalyzed is loaded_unanalyzed_var
+        assert requested == [loaded_unanalyzed_var]
+
+    def test_saving_with_generated_comments_loads_unvisited_variation_kt_without_queuing(
+        self, katrain, monkeypatch, tmp_path
+    ):
+        board_size = 9
+        root = GameNode(properties={"SZ": board_size})
+        main_line = GameNode(parent=root, move=Move((0, 0), player="B"))
+        var_parent = GameNode(parent=root, move=Move((1, 0), player="B"))
+        var_mistake = GameNode(parent=var_parent, move=Move((2, 0), player="W"))
+        var_unanalyzed = GameNode(parent=var_mistake, move=Move((3, 0), player="B"))
+
+        root.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0)))
+        main_line.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0)))
+        var_parent.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 0.0, top_move="A1")))
+        var_mistake.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 5.0, top_move="B2")))
+
+        source_path = tmp_path / "variation_comments_source.sgf"
+        source_path.write_text(root.sgf(save_analysis=True), encoding="utf-8")
+
+        requested = []
+
+        class RecordingEngine:
+            def request_analysis(self, node, **kwargs):
+                requested.append(node)
+
+        loaded_root = KaTrainSGF.parse_file(str(source_path))
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Thread, "start", lambda thread: thread.run())
+            game = Game(katrain, RecordingEngine(), move_tree=loaded_root)
+
+        node_by_move = {node.move: node for node in game.root.nodes_in_tree if node.move is not None}
+        loaded_var_parent = node_by_move[var_parent.move]
+        loaded_var_mistake = node_by_move[var_mistake.move]
+        loaded_var_unanalyzed = node_by_move[var_unanalyzed.move]
+        assert not loaded_var_parent.analysis_exists
+        assert not loaded_var_mistake.analysis_exists
+
+        saved_path = tmp_path / "variation_comments_out.sgf"
+        game.write_sgf(
+            str(saved_path),
+            trainer_config={
+                "save_feedback": [True, True, True, True, False, False],
+                "eval_thresholds": [12, 6, 3, 1.5, 0.5, 0],
+                "save_analysis": False,
+                "save_marks": True,
+                "eval_show_ai": True,
+            },
+        )
+        assert requested == []
+        assert not loaded_var_unanalyzed.analysis_exists
+
+        raw_reopened = GoGame.parse_file(str(saved_path))
+        raw_by_move = {node.move: node for node in raw_reopened.nodes_in_tree if node.move is not None}
+        raw_mistake = raw_by_move[var_mistake.move]
+        comment = raw_mistake.get_property("C", "")
+        assert SGF_INTERNAL_COMMENTS_MARKER in comment
+        assert "5.0" in comment
+        assert raw_mistake.get_property("MA") == Move.from_gtp("A1").sgf((board_size, board_size))
+
+    @pytest.mark.parametrize("source_ktv", ["2.0", "10.0", "invalid"])
+    def test_save_skips_raw_kt_when_source_ktv_is_unsupported(self, tmp_path, source_ktv):
+        board_size = 9
+        root = GameNode(properties={"SZ": board_size})
+        main_line = GameNode(parent=root, move=Move((0, 0), player="B"))
+        variation = GameNode(parent=root, move=Move((1, 0), player="B"))
+        variation.add_list_property("KT", analysis_dumps(self.saved_analysis(board_size, 2.0, visits=20)))
+
+        # Write an SGF claiming an unsupported KTV while carrying raw KT on an unvisited variation.
+        sgf_text = root.sgf(save_analysis=True).replace(
+            f"KTV[{ANALYSIS_FORMAT_VERSION}]",
+            f"KTV[{source_ktv}]",
+            1,
+        )
+        source_path = tmp_path / f"future_ktv_{source_ktv}.sgf"
+        source_path.write_text(sgf_text, encoding="utf-8")
+
+        loaded_root = KaTrainSGF.parse_file(str(source_path))
+        node_by_move = {node.move: node for node in loaded_root.nodes_in_tree if node.move is not None}
+        loaded_main = node_by_move[main_line.move]
+        loaded_variation = node_by_move[variation.move]
+        assert loaded_variation.analysis_from_sgf is not None
+        assert not loaded_variation.load_analysis()
+
+        # Fresh analysis computed in the current format should still be saved, while raw unsupported KT must not.
+        loaded_main.analysis = self.saved_analysis(board_size, 1.0, visits=15)
+
+        saved_path = tmp_path / f"resaved_ktv_{source_ktv}.sgf"
+        saved_path.write_text(loaded_root.sgf(save_analysis=True), encoding="utf-8")
+
+        reopened = KaTrainSGF.parse_file(str(saved_path))
+        assert reopened.get_property("KTV") == ANALYSIS_FORMAT_VERSION
+        reopened_by_move = {node.move: node for node in reopened.nodes_in_tree if node.move is not None}
+        assert reopened_by_move[variation.move].analysis_from_sgf is None
+        assert reopened_by_move[main_line.move].load_analysis()
+        assert reopened_by_move[main_line.move].root_visits == 15
 
     def test_main_line_upgrades_fast_ancestor_queued_by_navigation(self, katrain, monkeypatch):
         root = GameNode(properties={"SZ": 19})

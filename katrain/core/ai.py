@@ -125,6 +125,9 @@ def game_report(game, thresholds, depth_filter=None):
     weights = {"B": [], "W": []}
 
     for n in nodes:
+        n.ensure_analysis_loaded()
+        if n.parent:
+            n.parent.ensure_analysis_loaded()
         points_lost = n.points_lost
         if n.points_lost is None:
             continue

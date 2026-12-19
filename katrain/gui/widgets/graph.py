@@ -111,6 +111,9 @@ class ScoreGraph(Graph):
     def update_graph(self, *args):
         nodes = self.nodes
         if nodes:
+            for n in nodes:
+                if n:
+                    n.ensure_analysis_loaded()
             score_values = [n.score if n and n.score else math.nan for n in nodes]
             score_nn_values = [n.score for n in nodes if n and n.score]
             score_values_range = min(score_nn_values or [0]), max(score_nn_values or [0])

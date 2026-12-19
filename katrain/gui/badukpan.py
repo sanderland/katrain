@@ -127,7 +127,7 @@ class BadukPanWidget(Widget):
                 for i, gtpmove in enumerate(pv):
                     if i <= upto:  # up to move when scrolling, or all
                         node = node.play(Move.from_gtp(gtpmove, node.next_player))
-                        node.analyze(self.katrain.engine, analyze_fast=True)
+                        self.katrain.game._analyze_node_if_needed(node, analyze_fast=True)
                 self.katrain.controls.move_tree.redraw_tree_trigger()
 
         if ("button" not in touch.profile) or (touch.button not in ["scrollup", "scrolldown", "middle"]):
@@ -203,6 +203,9 @@ class BadukPanWidget(Widget):
                     katrain.game.set_current_node(nodes_here[-1].parent)
                     katrain.update_state()
                 else:  # load comments & pv
+                    nodes_here[-1].ensure_analysis_loaded()
+                    if nodes_here[-1].parent:
+                        nodes_here[-1].parent.ensure_analysis_loaded()
                     katrain.log(
                         f"\nAnalysis:\n{json_truncate_arrays(nodes_here[-1].analysis, lim=5)}", OUTPUT_EXTRA_DEBUG
                     )
@@ -1030,6 +1033,7 @@ class BadukPanWidget(Widget):
                 for child_node in current_node.children:
                     move = child_node.move
                     if move and move.coords is not None:
+                        child_node.ensure_analysis_loaded()
                         if child_node.analysis_exists:
                             self.active_pv_moves.append(
                                 (move.coords, [move.gtp()] + child_node.candidate_moves[0]["pv"], current_node)
