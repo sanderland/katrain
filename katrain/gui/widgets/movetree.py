@@ -1,5 +1,3 @@
-from collections import defaultdict
-
 from kivy.app import App
 from kivy.graphics.context_instructions import Color
 from kivy.graphics.vertex_instructions import Line, Rectangle
@@ -10,6 +8,7 @@ from kivy.uix.dropdown import DropDown
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.widget import Widget
 
+from katrain.gui.movetree_layout import MoveTreeLayout
 from katrain.gui.theme import Theme
 from katrain.gui.widgets.base import BackgroundMixin
 from katrain.gui.widgets.drawing import draw_circle, draw_text
@@ -20,6 +19,7 @@ class MoveTreeDropdown(DropDown):
 
 
 class MoveTreeCanvas(Widget):
+    SPACING = MoveTreeLayout.SPACING
     scroll_view_widget = ObjectProperty(None)
     move_size = NumericProperty(5)
     dropdown = ObjectProperty(None)
@@ -28,8 +28,14 @@ class MoveTreeCanvas(Widget):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.move_pos = {}
-        self.move_xy_pos = {}
+        self._layout = MoveTreeLayout()
+        self.move_pos = self._layout.move_pos
+        self.move_xy_pos = self._layout.move_xy_pos
+        self._current_node = None
+        self._insert_node = None
+        self._last_visible_bounds = None
+        self._visible_redraw_trigger = Clock.create_trigger(self._redraw_visible_tree, 0)
+        self.bind(scroll_view_widget=self._bind_scroll_view_widget)
         self.bind(menu_selected_node=lambda *_args: self.scroll_view_widget.redraw_tree_trigger())
         self.build_dropdown()
 
@@ -49,6 +55,17 @@ class MoveTreeCanvas(Widget):
     def build_dropdown(self):
         self.dropdown = MoveTreeDropdown(auto_width=False)
         self.dropdown.bind(on_dismiss=self.close_dropdown)
+
+    def _bind_scroll_view_widget(self, *_args):
+        if self.scroll_view_widget and hasattr(self.scroll_view_widget, "bind"):
+            self.scroll_view_widget.bind(
+                scroll_x=self._visible_redraw_trigger,
+                scroll_y=self._visible_redraw_trigger,
+            )
+
+    def _redraw_visible_tree(self, *_args):
+        if self._layout.has_layout and self._current_node and self._get_visible_bounds() != self._last_visible_bounds:
+            self._draw_visible_tree(self._current_node, self._insert_node)
 
     def set_game_node(self, node):
         katrain = App.get_running_app().gui
@@ -82,6 +99,7 @@ class MoveTreeCanvas(Widget):
             else:
                 parent = selected_node.parent
                 parent.children.remove(selected_node)
+            self.scroll_view_widget.redraw()
             self.set_game_node(parent)
         self.is_open = False
 
@@ -92,6 +110,7 @@ class MoveTreeCanvas(Widget):
             while node.parent is not None:
                 node.parent.children = [node]
                 node = node.parent
+            self.scroll_view_widget.redraw()
             self.set_game_node(selected_node)
         self.is_open = False
 
@@ -103,6 +122,7 @@ class MoveTreeCanvas(Widget):
                 node.parent.children.remove(node)
                 node.parent.children.insert(0, node)
                 node = node.parent
+            self.scroll_view_widget.redraw()
             self.set_game_node(selected_node)
         self.is_open = False
 
@@ -116,7 +136,7 @@ class MoveTreeCanvas(Widget):
                 while len(node.children) == 1 and not node.is_root and not node.shortcut_from:
                     node = node.parent
                 node.add_shortcut(selected_node)
-            self.scroll_view_widget.redraw_tree_trigger()
+            self.scroll_view_widget.redraw()
 
     def switch_branch(self, direction=1):
         pos = self.move_pos.get(self.scroll_view_widget.current_node)
@@ -131,58 +151,35 @@ class MoveTreeCanvas(Widget):
     def draw_move_tree(self, current_node, insert_node):
         if not self.scroll_view_widget or not current_node:
             return
-        spacing = 5
+        self._current_node = current_node
+        self._insert_node = insert_node
         moves_vert = 3
-        self.move_size = (self.scroll_view_widget.min_height - (moves_vert + 1) * spacing) / moves_vert
+        self.move_size = (self.scroll_view_widget.min_height - (moves_vert + 1) * self.SPACING) / moves_vert
 
         root = current_node.root
+        if self._layout.ensure_layout(root, self.move_size, current_node, self.menu_selected_node, insert_node):
+            self.width = self._layout.width
+            self.height = self._layout.height
+            self.move_pos = self._layout.move_pos
+            self.move_xy_pos = self._layout.move_xy_pos
 
-        def children_with_shortcuts(move):
-            shortcuts = move.shortcuts_to
-            via = {v: m for m, v in shortcuts}  # children that are shortcut
-            return [m if m not in via else via[m] for m in move.ordered_children]
+        if current_node in self.move_xy_pos:
+            self.scroll_view_widget.scroll_to_pixel(*self.move_xy_pos[current_node])
+        self._visible_redraw_trigger.cancel()
+        self._draw_visible_tree(current_node, insert_node)
 
-        self.move_pos = {root: (0, 0)}
-        stack = children_with_shortcuts(root)[::-1]
-        next_y_pos = defaultdict(int)  # x pos -> max y pos
-        children = defaultdict(list)  # since AI self-play etc may modify the tree between layout and draw!
-        children[root] = [*stack]
-        while stack:
-            move = stack.pop()
-            if move.shortcut_from and move.shortcut_from in self.move_pos:  # ignore broken shortcuts
-                parent = move.shortcut_from
-            else:
-                parent = move.parent
+    def _draw_visible_tree(self, current_node, insert_node):
+        scroll_view = self.scroll_view_widget
+        if not scroll_view or not current_node:
+            return
 
-            if parent:
-                x = self.move_pos[parent][0] + 1
-            else:
-                x = 0
-            y = max(next_y_pos[x], self.move_pos[parent][1])
-            next_y_pos[x] = y + 1
-            next_y_pos[x - 1] = max(next_y_pos[x], next_y_pos[x - 1])
-            self.move_pos[move] = (x, y)
-            children[move] = children_with_shortcuts(move)
-            stack += children[move][::-1]  # stack, so push top child last to process first
+        spacing = self.SPACING
+        bounds = self._get_visible_bounds()
+        self._last_visible_bounds = bounds
 
-        def draw_stone(pos, player, special_color=None):
-            draw_circle(pos, self.move_size / 2 - 0.5, (special_color or Theme.STONE_COLORS[player]))
-            Color(*Theme.MOVE_TREE_STONE_OUTLINE_COLORS[player])
-            Line(circle=(*pos, self.move_size / 2), width=1)
-
-        def coord_pos(coord):
-            return (coord + 0.5) * (spacing + self.move_size) + spacing / 2
-
-        self.width = coord_pos(max(x + 0.5 for x, y in self.move_pos.values()))
-        self.height = coord_pos(max(y + 0.5 for x, y in self.move_pos.values()))
-
-        def xy_pos(x, y):
-            return coord_pos(x), self.height - coord_pos(y)
-
-        self.move_xy_pos = {n: xy_pos(x, y) for n, (x, y) in self.move_pos.items()}
-
-        special_nodes = {current_node: Theme.MOVE_TREE_CURRENT, self.menu_selected_node: Theme.MOVE_TREE_SELECTED}
-
+        special_nodes = {current_node: Theme.MOVE_TREE_CURRENT}
+        if self.menu_selected_node is not None:
+            special_nodes[self.menu_selected_node] = Theme.MOVE_TREE_SELECTED
         if insert_node:
             special_nodes[insert_node.parent] = Theme.MOVE_TREE_INSERT_NODE_PARENT
             insert_path = current_node
@@ -192,30 +189,49 @@ class MoveTreeCanvas(Widget):
                 )
                 insert_path = insert_path.parent
 
+        visible_edges = self._layout.visible_edges(bounds)
+        visible_nodes = self._layout.visible_nodes(bounds)
+
         with self.canvas:
             self.canvas.clear()
             Color(*Theme.MOVE_TREE_LINE)
-            for node, (x, y) in self.move_xy_pos.items():
-                for ci, c in enumerate(children[node]):
-                    cx, cy = self.move_xy_pos[c]
-                    Line(points=[x, y, x, cy, cx, cy], width=1)
+            for x, y, cx, cy in visible_edges:
+                Line(points=[x, y, x, cy, cx, cy], width=1)
 
-            for node, pos in self.move_xy_pos.items():
+            for node, pos in visible_nodes.items():
                 if node in special_nodes:
                     Color(*special_nodes[node])
                     Rectangle(
-                        pos=[c - self.move_size / 2 - spacing / 2 for c in self.move_xy_pos[node]],
+                        pos=[c - self.move_size / 2 - spacing / 2 for c in pos],
                         size=(self.move_size + spacing, self.move_size + spacing),
                     )
                 placements = node.placements + node.clear_placements
                 special_node = Theme.MOVE_TREE_COLLAPSED if node.shortcut_from or placements else None
-                draw_stone(pos, node.player, special_node)
+                draw_circle(pos, self.move_size / 2 - 0.5, (special_node or Theme.STONE_COLORS[node.player]))
+                Color(*Theme.MOVE_TREE_STONE_OUTLINE_COLORS[node.player])
+                Line(circle=(*pos, self.move_size / 2), width=1)
                 text = "+" if placements else str(node.depth)
                 Color(*Theme.STONE_COLORS["W" if node.player == "B" and not node.shortcut_from else "B"])
-                draw_text(pos=pos, text=text, font_size=self.move_size * 1.75 / (1 + 1 * len(text)), font_name="Roboto")
+                draw_text(
+                    pos=pos,
+                    text=text,
+                    font_size=self.move_size * 1.75 / (1 + 1 * len(text)),
+                    font_name="Roboto",
+                )
 
-            if current_node in self.move_xy_pos:
-                self.scroll_view_widget.scroll_to_pixel(*self.move_xy_pos[current_node])
+    def _get_visible_bounds(self):
+        scroll_view = self.scroll_view_widget
+        return self._layout.visible_bounds(
+            view_width=getattr(scroll_view, "width", self.width),
+            view_height=getattr(scroll_view, "height", self.height),
+            scroll_x=getattr(scroll_view, "scroll_x", 0),
+            scroll_y=getattr(scroll_view, "scroll_y", 0),
+            move_size=self.move_size,
+        )
+
+    def invalidate_layout(self):
+        self._layout.invalidate()
+        self._last_visible_bounds = None
 
 
 class MoveTree(ScrollView, BackgroundMixin):
@@ -228,9 +244,14 @@ class MoveTree(ScrollView, BackgroundMixin):
         self.redraw_tree_trigger = Clock.create_trigger(
             lambda _dt: self.move_tree_canvas.draw_move_tree(self.current_node, self.insert_node), 0.1
         )
-        self.bind(current_node=self.redraw_tree_trigger, size=self.redraw_tree_trigger)
+        self.bind(
+            current_node=self.redraw_tree_trigger,
+            min_height=self.redraw_tree_trigger,
+            size=self.redraw_tree_trigger,
+        )
 
     def redraw(self):
+        self.move_tree_canvas.invalidate_layout()
         self.redraw_tree_trigger()
 
     def switch_branch(self, direction):
@@ -238,19 +259,15 @@ class MoveTree(ScrollView, BackgroundMixin):
 
     def delete_selected_node(self):
         self.move_tree_canvas.delete_selected_node()
-        self.redraw_tree_trigger()
 
     def prune_branch(self):
         self.move_tree_canvas.prune_branch()
-        self.redraw_tree_trigger()
 
     def make_selected_node_main_branch(self):
         self.move_tree_canvas.make_selected_node_main_branch()
-        self.redraw_tree_trigger()
 
     def toggle_selected_node_collapse(self):
         self.move_tree_canvas.toggle_selected_node_collapse()
-        self.redraw_tree_trigger()
 
     def scroll_to_pixel(self, x, y):
         if not self._viewport:
