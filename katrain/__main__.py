@@ -146,6 +146,10 @@ class KaTrainGui(Screen, KaTrainBase):
 
         self.animate_contributing = False
         self.message_queue = Queue()
+        self._gui_update_lock = threading.Lock()
+        self._pending_gui_update = False
+        self._pending_gui_redraw_board = False
+        self._gui_update_trigger = Clock.create_trigger(self._flush_gui_update, 0)
 
         self.last_key_down = None
         self.last_focus_event = 0
@@ -246,9 +250,10 @@ class KaTrainGui(Screen, KaTrainBase):
         else:
             self.controls.players["W"].active = False
             self.controls.players["B"].active = True
-        self.board_controls.mid_circles_container.clear_widgets()
-        self.board_controls.mid_circles_container.add_widget(bot)
-        self.board_controls.mid_circles_container.add_widget(top)
+        if self.board_controls.mid_circles_container.children != [top, bot]:
+            self.board_controls.mid_circles_container.clear_widgets()
+            self.board_controls.mid_circles_container.add_widget(bot)
+            self.board_controls.mid_circles_container.add_widget(top)
 
         self.controls.players["W"].captures = prisoners["W"]
         self.controls.players["B"].captures = prisoners["B"]
@@ -270,6 +275,22 @@ class KaTrainGui(Screen, KaTrainBase):
         self.controls.update_timer(1)
         # update move tree
         self.controls.move_tree.current_node = self.game.current_node
+
+    def _schedule_gui_update(self, redraw_board=False):
+        with self._gui_update_lock:
+            self._pending_gui_update = True
+            self._pending_gui_redraw_board |= redraw_board
+        self._gui_update_trigger()
+
+    def _flush_gui_update(self, _dt):
+        with self._gui_update_lock:
+            if not self._pending_gui_update:
+                return
+            redraw_board = self._pending_gui_redraw_board
+            self._pending_gui_update = False
+            self._pending_gui_redraw_board = False
+        if self.game and self.game.current_node:
+            self.update_gui(self.game.current_node, redraw_board=redraw_board)
 
     def update_state(self, redraw_board=False):  # redirect to message queue thread
         self("update_state", redraw_board=redraw_board)
@@ -315,7 +336,7 @@ class KaTrainGui(Screen, KaTrainBase):
                     self.game.analyze_extra("ponder")
                 else:
                     self.engine.stop_pondering()
-        Clock.schedule_once(lambda _dt: self.update_gui(cn, redraw_board=redraw_board), -1)  # trigger?
+        self._schedule_gui_update(redraw_board=redraw_board)
 
     def update_player(self, bw, **kwargs):
         super().update_player(bw, **kwargs)
