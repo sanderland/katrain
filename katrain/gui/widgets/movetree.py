@@ -163,7 +163,8 @@ class MoveTreeCanvas(Widget):
             self.move_pos = self._layout.move_pos
             self.move_xy_pos = self._layout.move_xy_pos
 
-        self.scroll_view_widget.scroll_to_pixel(*self.move_xy_pos[current_node])
+        if current_node in self.move_xy_pos:
+            self.scroll_view_widget.scroll_to_pixel(*self.move_xy_pos[current_node])
         self._visible_redraw_trigger.cancel()
         self._draw_visible_tree(current_node, insert_node)
 

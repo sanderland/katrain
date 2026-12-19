@@ -1,4 +1,6 @@
+import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 from pysgf import Move
 
@@ -99,3 +101,47 @@ def test_large_branched_sgf_reuses_layout_and_culls_viewport():
     next_node = root.children[0]
     assert layout.ensure_layout(root, move_size=20, current_node=next_node) is False
     assert next_node in layout.visible_nodes(bounds)
+
+
+def test_selecting_node_inside_collapsed_shortcut_redraws_without_key_error():
+    movetree_path = Path(__file__).parent.parent / "katrain" / "gui" / "widgets" / "movetree.py"
+    module = ast.parse(movetree_path.read_text(encoding="utf-8"), filename=str(movetree_path))
+    canvas_cls = next(n for n in module.body if isinstance(n, ast.ClassDef) and n.name == "MoveTreeCanvas")
+    draw_fn_ast = next(n for n in canvas_cls.body if isinstance(n, ast.FunctionDef) and n.name == "draw_move_tree")
+    namespace = {}
+    exec(compile(ast.Module(body=[draw_fn_ast], type_ignores=[]), str(movetree_path), "exec"), namespace)
+    draw_move_tree = namespace["draw_move_tree"]
+
+    node_a = GameNode(properties={"SZ": 19})
+    node_b = GameNode(parent=node_a, move=Move((0, 0), player="B"))
+    node_c = GameNode(parent=node_b, move=Move((1, 0), player="W"))
+    node_a.add_shortcut(node_c)
+
+    scrolled_to = []
+    drawn = []
+    cancelled = []
+    canvas = SimpleNamespace(
+        SPACING=MoveTreeLayout.SPACING,
+        scroll_view_widget=SimpleNamespace(
+            min_height=100,
+            scroll_to_pixel=lambda x, y: scrolled_to.append((x, y)),
+        ),
+        _layout=MoveTreeLayout(),
+        menu_selected_node=None,
+        _visible_redraw_trigger=SimpleNamespace(cancel=lambda: cancelled.append(True)),
+        _draw_visible_tree=lambda cn, ins: drawn.append((cn, ins)),
+    )
+
+    draw_move_tree(canvas, node_b, None)
+    assert node_b not in canvas.move_xy_pos
+    assert node_a in canvas.move_xy_pos
+    assert node_c in canvas.move_xy_pos
+    assert node_a.shortcuts_to == [(node_c, node_b)]
+    assert node_c.shortcut_from is node_a
+    assert scrolled_to == []
+    assert drawn == [(node_b, None)]
+    assert len(cancelled) == 1
+
+    draw_move_tree(canvas, node_c, None)
+    assert scrolled_to == [canvas.move_xy_pos[node_c]]
+    assert drawn[-1] == (node_c, None)
