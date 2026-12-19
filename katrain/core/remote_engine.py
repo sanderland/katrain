@@ -46,6 +46,7 @@ class RemoteKataGoEngine(KataGoEngine):
         BaseEngine.__init__(self, katrain, config)
         self.allow_recovery = self.config.get("allow_recovery", True)
         self.queries = {}
+        self.scheduled_queries = {}
         # Query payloads are needed to resume work after reconnecting.
         self.sent_payloads = {}
         self.ponder_query = None
@@ -320,6 +321,9 @@ class RemoteKataGoEngine(KataGoEngine):
                     return
                 if generation != self.query_generation:
                     continue
+                scheduled = query.pop(self.SCHEDULED_KEY, None)
+                if scheduled and scheduled["cancelled"]:
+                    continue
                 if "id" not in query:
                     self.query_counter += 1
                     query["id"] = f"QUERY:{self.query_counter}"
@@ -455,7 +459,7 @@ class RemoteKataGoEngine(KataGoEngine):
                     )
                 return
 
-            callback, error_callback, start_time, next_move, _ = query
+            callback, error_callback, start_time, next_move, node = query
 
             if "warning" in analysis:
                 warning_text = str(analysis.get("warning"))
@@ -486,12 +490,17 @@ class RemoteKataGoEngine(KataGoEngine):
                 )
             else:
                 partial_result = analysis.get("isDuringSearch", False)
+                results_exist = not analysis.get("noResults", False)
                 if not partial_result:
                     with self.thread_lock:
                         self.queries.pop(query_id, None)
                         self.sent_payloads.pop(query_id, None)
+                        if not results_exist and node is not None:
+                            pending = self.scheduled_queries.get(node)
+                            if pending and pending["query"].get("id") == query_id:
+                                del self.scheduled_queries[node]
+                                node.analysis_visits_requested = node.root_visits
                 time_taken = time.time() - start_time
-                results_exist = not analysis.get("noResults", False)
                 self.katrain.log(
                     f"[{time_taken:.1f}][{query_id}][{'....' if partial_result else 'done'}] "
                     f"KataGo analysis received: {len(analysis.get('moveInfos', []))} "

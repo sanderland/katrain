@@ -114,6 +114,7 @@ class KataGoEngine(BaseEngine):
     """Starts and communicates with the KataGO analysis engine"""
 
     PONDER_KEY = "_kt_continuous"
+    SCHEDULED_KEY = "_kt_scheduled"
     ENGINE_TYPE = "local"  # passed to the recovery popup so it can tailor its advice
 
     def __init__(self, katrain, config):
@@ -121,6 +122,7 @@ class KataGoEngine(BaseEngine):
 
         self.allow_recovery = self.config.get("allow_recovery", True)  # if false, don't give popups
         self.queries = {}  # outstanding query id -> start time and callback
+        self.scheduled_queries = {}
         self.ponder_query = None
         self.query_counter = 0
         self.katago_process = None
@@ -215,6 +217,11 @@ class KataGoEngine(BaseEngine):
 
     def terminate_queries(self, only_for_node=None):
         with self.thread_lock:
+            for node, pending in list(self.scheduled_queries.items()):
+                if only_for_node is None or only_for_node is node:
+                    pending["cancelled"] = True
+                    del self.scheduled_queries[node]
+                    node.analysis_visits_requested = node.root_visits
             for query_id, (_, _, _, _, node) in list(self.queries.items()):
                 if only_for_node is None or only_for_node is node:
                     self.terminate_query(query_id)
@@ -240,6 +247,10 @@ class KataGoEngine(BaseEngine):
             self.query_generation += 1
             self._drain_write_queue()
             self.queries.clear()
+            for node, pending in list(self.scheduled_queries.items()):
+                pending["cancelled"] = True
+                node.analysis_visits_requested = node.root_visits
+            self.scheduled_queries.clear()
         self.shutdown(finish=False)
         self.start()
 
@@ -352,7 +363,7 @@ class KataGoEngine(BaseEngine):
                             f"Query result {query_id} discarded -- recent new game or node reset?", OUTPUT_DEBUG
                         )
                     continue
-                callback, error_callback, start_time, next_move, _ = query
+                callback, error_callback, start_time, next_move, node = query
                 if "error" in analysis:
                     with self.thread_lock:
                         self.queries.pop(query_id, None)
@@ -366,11 +377,16 @@ class KataGoEngine(BaseEngine):
                     self.katrain.log(f"{analysis} received from KataGo", OUTPUT_DEBUG)
                 else:
                     partial_result = analysis.get("isDuringSearch", False)
+                    results_exist = not analysis.get("noResults", False)
                     if not partial_result:
                         with self.thread_lock:
                             self.queries.pop(query_id, None)
+                            if not results_exist and node is not None:
+                                pending = self.scheduled_queries.get(node)
+                                if pending and pending["query"].get("id") == query_id:
+                                    del self.scheduled_queries[node]
+                                    node.analysis_visits_requested = node.root_visits
                     time_taken = time.time() - start_time
-                    results_exist = not analysis.get("noResults", False)
                     self.katrain.log(
                         f"[{time_taken:.1f}][{query_id}][{'....' if partial_result else 'done'}] KataGo analysis received: {len(analysis.get('moveInfos', []))} candidate moves, {analysis['rootInfo']['visits'] if results_exist else 'n/a'} visits",
                         OUTPUT_DEBUG,
@@ -401,6 +417,9 @@ class KataGoEngine(BaseEngine):
                 continue
             with self.thread_lock:  # bookkeeping only -- the blocking write happens outside the lock
                 if generation != self.query_generation:
+                    continue
+                scheduled = query.pop(self.SCHEDULED_KEY, None)
+                if scheduled and scheduled["cancelled"]:
                     continue
                 if "id" not in query:
                     self.query_counter += 1
@@ -459,7 +478,22 @@ class KataGoEngine(BaseEngine):
         extra_settings: Optional[Dict] = None,
         include_policy=True,
         report_every: Optional[float] = None,
+        scheduled=False,
     ):
+        if visits is None:
+            visits = self.config["max_visits"]
+            if analyze_fast and self.config.get("fast_visits"):
+                visits = self.config["fast_visits"]
+
+        if scheduled:
+            with self.thread_lock:
+                pending = self.scheduled_queries.get(analysis_node)
+                if pending:
+                    if pending["priority"] >= priority and pending["visits"] >= visits:
+                        return
+                elif analysis_node.analysis_visits_requested >= visits:
+                    return
+
         nodes = analysis_node.nodes_from_root
         moves = [m for node in nodes for m in node.moves]
         initial_stones = [m for node in nodes for m in node.placements]
@@ -472,11 +506,6 @@ class KataGoEngine(BaseEngine):
             moves.append(next_move)
         if ownership is None:
             ownership = self.config["_enable_ownership"] and not next_move
-
-        if visits is None:
-            visits = self.config["max_visits"]
-            if analyze_fast and self.config.get("fast_visits"):
-                visits = self.config["fast_visits"]
 
         size_x, size_y = analysis_node.board_size
 
@@ -532,5 +561,51 @@ class KataGoEngine(BaseEngine):
             query["reportDuringSearchEvery"] = report_every
         if avoid:
             query["avoidMoves"] = avoid
-        self.send_query(query, callback, error_callback, next_move, analysis_node)
-        analysis_node.analysis_visits_requested = max(analysis_node.analysis_visits_requested, visits)
+        with self.thread_lock:
+            if scheduled:
+                pending = self.scheduled_queries.get(analysis_node)
+                if pending:
+                    if pending["priority"] >= priority and pending["visits"] >= visits:
+                        return
+                    priority = max(priority, pending["priority"])
+                    visits = max(visits, pending["visits"])
+                    query["priority"] = self.base_priority + priority
+                    query["maxVisits"] = visits
+                    pending["cancelled"] = True
+                    old_id = pending["query"].get("id")
+                    if old_id in self.queries:
+                        self.terminate_query(old_id)
+                        if hasattr(self, "sent_payloads"):
+                            self.sent_payloads.pop(old_id, None)
+                elif analysis_node.analysis_visits_requested >= visits:
+                    return
+
+                pending = {"query": query, "priority": priority, "visits": visits, "cancelled": False}
+                self.scheduled_queries[analysis_node] = pending
+                # The writer removes this token before serialization and skips superseded queued work.
+                query[self.SCHEDULED_KEY] = pending
+                original_callback = callback
+                original_error_callback = error_callback
+
+                def callback(result, partial_result):
+                    with self.thread_lock:
+                        if pending["cancelled"]:
+                            return
+                        if not partial_result and self.scheduled_queries.get(analysis_node) is pending:
+                            del self.scheduled_queries[analysis_node]
+                    original_callback(result, partial_result)
+
+                def error_callback(error):
+                    with self.thread_lock:
+                        if pending["cancelled"]:
+                            return
+                        if self.scheduled_queries.get(analysis_node) is pending:
+                            del self.scheduled_queries[analysis_node]
+                            analysis_node.analysis_visits_requested = analysis_node.root_visits
+                    if original_error_callback:
+                        original_error_callback(error)
+                    else:
+                        self.katrain.log(f"{error} received from KataGo", OUTPUT_ERROR)
+
+            self.send_query(query, callback, error_callback, next_move, analysis_node)
+            analysis_node.analysis_visits_requested = max(analysis_node.analysis_visits_requested, visits)

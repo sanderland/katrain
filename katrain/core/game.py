@@ -246,6 +246,10 @@ class BaseGame:
             n_times = 9999
             break_on_main_branch = True
         for move in range(n_times):
+            if stop_on_mistake is not None:
+                cn.ensure_analysis_loaded()
+                if cn.parent:
+                    cn.parent.ensure_analysis_loaded()
             if (
                 stop_on_mistake is not None
                 and cn.points_lost is not None
@@ -279,6 +283,10 @@ class BaseGame:
                 if shortcut_to:
                     child = shortcut_to[0]
                 cn = child
+            if move > 0 and stop_on_mistake is not None:
+                cn.ensure_analysis_loaded()
+                if cn.parent:
+                    cn.parent.ensure_analysis_loaded()
             if (
                 move > 0
                 and stop_on_mistake is not None
@@ -451,14 +459,37 @@ class Game(BaseGame):
             engine = {"B": engine, "W": engine}
         self.engines = engine
 
+        self._analysis_lock = threading.Lock()
         self.insert_mode = False
         self.insert_after = None
         self.region_of_interest = None
 
         threading.Thread(
-            target=lambda: self.analyze_all_nodes(analyze_fast=analyze_fast, even_if_present=False),
+            target=lambda: self.analyze_main_line(analyze_fast=analyze_fast),
             daemon=True,
         ).start()  # return faster, but bypass Kivy Clock
+
+    def _analyze_node_if_needed(self, node, priority=PRIORITY_DEFAULT, analyze_fast=False):
+        with self._analysis_lock:
+            if node.analysis_visits_requested:
+                if priority == PRIORITY_DEFAULT or not analyze_fast:
+                    node.analyze(
+                        self.engines[node.next_player],
+                        priority=priority,
+                        analyze_fast=analyze_fast,
+                        scheduled=True,
+                    )
+                return
+            if node.ensure_analysis_loaded():
+                return
+            node.clear_analysis()
+            node.analyze(self.engines[node.next_player], priority=priority, analyze_fast=analyze_fast, scheduled=True)
+
+    def analyze_main_line(self, priority=PRIORITY_GAME_ANALYSIS, analyze_fast=False):
+        node = self.root
+        while node:
+            self._analyze_node_if_needed(node, priority=priority, analyze_fast=analyze_fast)
+            node = node.children[0] if node.children else None
 
     def analyze_all_nodes(self, priority=PRIORITY_GAME_ANALYSIS, analyze_fast=False, even_if_present=True):
         for node in self.root.nodes_in_tree:
@@ -472,6 +503,14 @@ class Game(BaseGame):
             self.katrain.controls.set_status(i18n._("finish inserting before navigating"), STATUS_ERROR)
             return
         super().set_current_node(node)
+        if hasattr(self, "engines"):
+            for path_node in reversed(node.nodes_from_root):
+                is_current = path_node is node
+                self._analyze_node_if_needed(
+                    path_node,
+                    priority=PRIORITY_DEFAULT if is_current else PRIORITY_GAME_ANALYSIS,
+                    analyze_fast=not is_current,
+                )
 
     def undo(self, n_times=1, stop_on_mistake=None):
         if self.insert_mode:  # in insert mode, undo = delete
@@ -488,6 +527,7 @@ class Game(BaseGame):
         cn = self.current_node
         engine = self.engines[cn.next_player]
         engine.terminate_queries(cn)
+        cn.analysis_from_sgf = None
         cn.clear_analysis()
         cn.analyze(engine)
 
@@ -556,12 +596,16 @@ class Game(BaseGame):
         played_node = super().play(move, ignore_ko=ignore_ko, expected_node=expected_node)
         if played_node is None:
             return None
+        if played_node.parent:
+            played_node.parent.ensure_analysis_loaded()
         if analyze:
             if self.region_of_interest:
-                played_node.analyze(self.engines[played_node.next_player], analyze_fast=True)
+                self._analyze_node_if_needed(played_node, analyze_fast=True)
                 played_node.analyze(self.engines[played_node.next_player], region_of_interest=self.region_of_interest)
             else:
-                played_node.analyze(self.engines[played_node.next_player])
+                self._analyze_node_if_needed(played_node)
+        else:
+            played_node.ensure_analysis_loaded()
         return played_node
 
     def set_region_of_interest(self, region_of_interest):
@@ -623,6 +667,9 @@ class Game(BaseGame):
             else:
                 min_visits = min(node.analysis_visits_requested for node in nodes)
                 visits = min_visits + engine.config["max_visits"]
+            if only_mistakes:
+                for node in nodes:
+                    node.ensure_analysis_loaded()
             for node in nodes:
                 max_point_loss = max(c.points_lost or 0 for c in [node] + node.children)
                 if only_mistakes and max_point_loss <= threshold:

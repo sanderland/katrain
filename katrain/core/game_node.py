@@ -22,6 +22,27 @@ from katrain.core.utils import evaluation_class, pack_floats, unpack_floats, var
 from katrain.gui.theme import Theme
 
 
+def _parse_analysis_version(version) -> Optional[Tuple[int, ...]]:
+    try:
+        parts = tuple(int(part) for part in str(version).strip().split("."))
+    except (ValueError, TypeError):
+        return None
+    if not parts or any(part < 0 for part in parts):
+        return None
+    return parts
+
+
+def _is_supported_analysis_version(version) -> bool:
+    parsed = _parse_analysis_version(version)
+    current = _parse_analysis_version(ANALYSIS_FORMAT_VERSION)
+    if parsed is None or current is None:
+        return False
+    length = max(len(parsed), len(current))
+    parsed += (0,) * (length - len(parsed))
+    current += (0,) * (length - len(current))
+    return parsed <= current
+
+
 def analysis_dumps(analysis):
     analysis = copy.deepcopy(analysis)
     for movedict in analysis["moves"].values():
@@ -52,6 +73,7 @@ class GameNode(BaseGoNode["GameNode"]):
         self.shortcuts_to = []
         self.shortcut_from = None
         self.analysis_from_sgf = None
+        self._failed_analysis_from_sgf = None
         self.clear_analysis()
 
     def add_shortcut(self, to_node):  # collapses the branch between them
@@ -69,17 +91,37 @@ class GameNode(BaseGoNode["GameNode"]):
             from_node.shortcuts_to = [(m, v) for m, v in from_node.shortcuts_to if m != self]
             self.shortcut_from = None
 
+    def has_supported_analysis_version(self) -> bool:
+        return _is_supported_analysis_version(self.root.get_property("KTV", ANALYSIS_FORMAT_VERSION))
+
+    def ensure_analysis_loaded(self) -> bool:
+        if self.analysis_exists:
+            return True
+        analysis_from_sgf = self.analysis_from_sgf
+        if (
+            not analysis_from_sgf
+            or not self.has_supported_analysis_version()
+            or self._failed_analysis_from_sgf is analysis_from_sgf
+        ):
+            return False
+        if self.load_analysis():
+            self._failed_analysis_from_sgf = None
+            return True
+        self._failed_analysis_from_sgf = analysis_from_sgf
+        return False
+
     def load_analysis(self):
-        if not self.analysis_from_sgf:
+        analysis_from_sgf = self.analysis_from_sgf
+        if not analysis_from_sgf:
             return False
         try:
             szx, szy = self.root.board_size
             board_squares = szx * szy
             version = self.root.get_property("KTV", ANALYSIS_FORMAT_VERSION)
-            if version > ANALYSIS_FORMAT_VERSION:
+            if not _is_supported_analysis_version(version):
                 raise ValueError(f"Can not decode analysis data with version {version}, please update {PROGRAM_NAME}")
             ownership_data, policy_data, main_data, *_ = [
-                gzip.decompress(base64.standard_b64decode(data)) for data in self.analysis_from_sgf
+                gzip.decompress(base64.standard_b64decode(data)) for data in analysis_from_sgf
             ]
             self.analysis = {
                 **json.loads(main_data),
@@ -94,6 +136,7 @@ class GameNode(BaseGoNode["GameNode"]):
     def add_list_property(self, property: str, values: List):
         if property == "KT":
             self.analysis_from_sgf = values
+            self._failed_analysis_from_sgf = None
         elif property == "C":
             comments = [  # strip out all previously auto generated comments
                 c
@@ -119,12 +162,34 @@ class GameNode(BaseGoNode["GameNode"]):
     ):
         properties = copy.copy(super().sgf_properties())
         note = self.note.strip()
-        if save_analysis and self.analysis_complete:
-            try:
-                properties["KT"] = analysis_dumps(self.analysis)
-            except Exception as e:
-                print(f"Error in saving analysis: {e}")
-        if self.points_lost and save_comments_class is not None and eval_thresholds is not None:
+        if save_analysis:
+            if self.analysis_complete:
+                try:
+                    properties["KT"] = analysis_dumps(self.analysis)
+                except Exception as e:
+                    print(f"Error in saving analysis: {e}")
+            elif self.analysis_from_sgf and self.has_supported_analysis_version():
+                properties["KT"] = list(self.analysis_from_sgf)
+        may_generate_comment = bool(
+            self.parent
+            and (
+                note
+                or (
+                    (save_comments_player or {}).get(self.player, False)
+                    and isinstance(save_comments_class, (list, tuple))
+                    and any(save_comments_class)
+                    and eval_thresholds is not None
+                )
+            )
+        )
+        if may_generate_comment:
+            self.ensure_analysis_loaded()
+            self.parent.ensure_analysis_loaded()
+        if (
+            self.points_lost is not None
+            and isinstance(save_comments_class, (list, tuple))
+            and eval_thresholds is not None
+        ):
             show_class = save_comments_class[evaluation_class(self.points_lost, eval_thresholds)]
         else:
             show_class = False
@@ -195,6 +260,7 @@ class GameNode(BaseGoNode["GameNode"]):
         find_alternatives=False,
         region_of_interest=None,
         report_every=REPORT_DT,
+        scheduled=False,
     ):
         engine.request_analysis(
             self,
@@ -210,6 +276,7 @@ class GameNode(BaseGoNode["GameNode"]):
             find_alternatives=find_alternatives,
             region_of_interest=region_of_interest,
             report_every=report_every,
+            scheduled=scheduled,
         )
 
     def update_move_analysis(self, move_analysis, move_gtp):
