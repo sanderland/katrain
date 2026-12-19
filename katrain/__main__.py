@@ -149,7 +149,6 @@ class KaTrainGui(Screen, KaTrainBase):
         self._gui_update_lock = threading.Lock()
         self._pending_gui_update = False
         self._pending_gui_redraw_board = False
-        self._window_resize_event = None
         self._gui_update_trigger = Clock.create_trigger(self._flush_gui_update, 0)
 
         self.last_key_down = None
@@ -284,8 +283,6 @@ class KaTrainGui(Screen, KaTrainBase):
         self._gui_update_trigger()
 
     def _flush_gui_update(self, _dt):
-        if self._window_resize_event is not None:
-            return
         with self._gui_update_lock:
             if not self._pending_gui_update:
                 return
@@ -294,29 +291,6 @@ class KaTrainGui(Screen, KaTrainBase):
             self._pending_gui_redraw_board = False
         if self.game and self.game.current_node:
             self.update_gui(self.game.current_node, redraw_board=redraw_board)
-
-    def _on_window_resize(self, *_args):
-        if self._window_resize_event is not None:
-            self._window_resize_event.cancel()
-        self._window_resize_event = Clock.schedule_once(self._finish_window_resize, 0.15)
-
-    def _finish_window_resize(self, _dt):
-        self._window_resize_event = None
-        self.pos = (0, 0)
-        self.size = Window.size
-        Clock.schedule_once(self._flush_after_resize, 0)
-
-    def _flush_after_resize(self, _dt):
-        if self._window_resize_event is not None:
-            return
-        self.board_gui.redraw_trigger.cancel()
-        self.board_gui.redraw_board_contents_trigger.cancel()
-        self.board_gui.redraw()
-        self.controls.move_tree.redraw_tree_trigger.cancel()
-        self.controls.move_tree.move_tree_canvas.draw_move_tree(
-            self.controls.move_tree.current_node, self.controls.move_tree.insert_node
-        )
-        self._gui_update_trigger()
 
     def update_state(self, redraw_board=False):  # redirect to message queue thread
         self("update_state", redraw_board=redraw_board)
@@ -993,11 +967,6 @@ class KaTrainApp(App):
             Window.left = win_left
             Window.top = win_top
 
-        # Resize the layout tree only after the window reaches its final size.
-        self.gui.size_hint = (None, None)
-        self.gui.pos = (0, 0)
-        self.gui.size = Window.size
-        Window.bind(on_resize=self.gui._on_window_resize)
         return self.gui
 
     def on_language(self, _instance, language):

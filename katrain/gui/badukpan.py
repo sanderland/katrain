@@ -318,33 +318,36 @@ class BadukPanWidget(Widget):
             draw_text(pos=self.gridpos[y][x], text=text, font_size=self.stone_size * 0.9, font_name="Roboto")
 
     def draw_stone_bases(self, stones):
+        size = self.stone_size
         for player in Move.PLAYERS:
+            player_stones = [stone for stone in stones if stone.player == player]
+            if not player_stones:
+                continue
+            texture = cached_texture(Theme.STONE_TEXTURE[player])
+            u0, v0, u1, v1, u2, v2, u3, v3 = texture.tex_coords if texture else (0, 0, 1, 0, 1, 1, 0, 1)
             vertices = []
             indices = []
-            for stone in stones:
-                if stone.player != player:
-                    continue
+            for stone in player_stones:
                 x, y = self.gridpos[stone.coords[1]][stone.coords[0]]
-                size = self.stone_size
                 vertex_index = len(vertices) // 4
                 vertices.extend(
                     (
                         x - size,
                         y - size,
-                        0,
-                        1,
+                        u0,
+                        v0,
                         x + size,
                         y - size,
-                        1,
-                        1,
+                        u1,
+                        v1,
                         x + size,
                         y + size,
-                        1,
-                        0,
+                        u2,
+                        v2,
                         x - size,
                         y + size,
-                        0,
-                        0,
+                        u3,
+                        v3,
                     )
                 )
                 indices.extend(
@@ -357,14 +360,13 @@ class BadukPanWidget(Widget):
                         vertex_index + 3,
                     )
                 )
-            if vertices:
-                Color(1, 1, 1, 1)
-                Mesh(
-                    vertices=vertices,
-                    indices=indices,
-                    mode="triangles",
-                    texture=cached_texture(Theme.STONE_TEXTURE[player]),
-                )
+            Color(1, 1, 1, 1)
+            Mesh(
+                vertices=vertices,
+                indices=indices,
+                mode="triangles",
+                texture=texture,
+            )
 
     def eval_color(self, points_lost, show_dots_for_class: List[bool] = None) -> Optional[List[float]]:
         i = evaluation_class(points_lost, self.trainer_config["eval_thresholds"])
