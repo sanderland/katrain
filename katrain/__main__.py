@@ -5,6 +5,10 @@ import os
 import sys
 
 os.environ["KCFG_KIVY_LOG_LEVEL"] = os.environ.get("KCFG_KIVY_LOG_LEVEL", "warning")
+# Kivy never sets SDL_HINT_IME_SHOW_UI, so SDL's Windows IME defaults to the
+# "uiless" path and no native candidate window is shown (Chinese/Japanese
+# input becomes blind selection). Enable the native IME UI, see kivy/kivy#7910.
+os.environ.setdefault("SDL_IME_SHOW_UI", "1")
 # ffpyplayer and Kivy bundle incompatible SDL2 copies on macOS. The packaged
 # app already excludes ffpyplayer, so use the same SDL2 audio provider locally.
 if sys.platform == "darwin":
